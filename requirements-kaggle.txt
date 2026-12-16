@@ -1,0 +1,5 @@
+# Kaggle-specific extras (packages Kaggle lacks by default)
+sentencepiece>=0.2.0
+pyarrow>=14.0.0
+papermill>=1.0.0
+jupyter>=1.0.0
