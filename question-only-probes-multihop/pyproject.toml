@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64.0", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "qprobe"
+version = "0.1.0"
+description = "Question-only probes for hallucination detection on multi-hop QA"
+dependencies = [
+    "numpy>=1.24.0",
+    "torch>=2.1.0",
+    "transformers>=4.41.0",
+    "datasets>=2.16.0",
+    "pyyaml>=6.0",
+    "scikit-learn>=1.4.0",
+    "scipy>=1.11.0",
+    "tqdm>=4.66.0",
+    "joblib>=1.4.0",
+    "nbformat>=0.9.0",
+]
+
+[project.scripts]
+qprobe = "qprobe.__init__:main"
+
+[tool.ruff]
+enable = [" I", "E", "F", "N", "W", "A", "B", "C4", "P1", "T2", "TID", "TCH", "TID2", "TCH2"]
+select = ["E", "F", "N", "W", "A", "B", "C4", "P1", "T2"]
+extend-select = []
+line-length = 88
+ignore = ["E501", "W503"]  # allow long lines for docstrings, relax blank lines after imports
+
+[tool.pytest]
+testpaths = ["tests"]
+addopts = "-v"
