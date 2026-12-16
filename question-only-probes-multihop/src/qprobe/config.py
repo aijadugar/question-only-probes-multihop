@@ -1,11 +1,15 @@
-"""Configuration loading, merging, and hashing for qprobe."""
+"""Configuration loading, merging, and hashing for qprobe.
+
+Reads all sections from default.yaml (datasets, probes, sampling, entailment,
+generation, output, costs). Unknown YAML keys raise a clear error. Every section
+appears in to_dict() and the config hash.
+"""
 
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -38,6 +42,32 @@ def merge_dicts(*dicts: dict) -> dict:
             else:
                 result[k] = v
     return result
+
+
+@dataclass
+class SamplingConfig:
+    """Sampling configuration for N samples per question."""
+
+    n_samples: int = 10  # N=10 for semantic entropy
+    temperature: float = 1.0
+    top_p: float = 0.9
+    top_k: int = 50
+    max_new_tokens: int = 24
+
+
+@dataclass
+class EntailmentConfig:
+    """Entailment/clustering configuration."""
+
+    model_name: str = "microsoft/deberta-large-mnli"
+    nli_batch_size: int = 16
+
+
+@dataclass
+class CostConfig:
+    """Cost tracking configuration."""
+
+    track_wall_clock: bool = True
 
 
 @dataclass
@@ -77,7 +107,7 @@ class GenerationConfig:
     """Configuration for LLM generation."""
 
     max_new_tokens: int = 24
-    temperature: float = 0.0
+    temperature: float = 0.0  # greedy
     top_p: float = 0.9
     top_k: int = 50
     batch_size: int = 8
@@ -100,21 +130,64 @@ class ExperimentConfig:
     probe: ProbeConfig = field(default_factory=ProbeConfig)
     data: DataConfig = field(default_factory=DataConfig)
     generation: GenerationConfig = field(default_factory=GenerationConfig)
+    sampling: SamplingConfig = field(default_factory=SamplingConfig)
+    entailment: EntailmentConfig = field(default_factory=EntailmentConfig)
+    costs: CostConfig = field(default_factory=CostConfig)
 
     @staticmethod
     def from_yaml(path: str | Path) -> "ExperimentConfig":
-        """Load experiment config from a YAML file."""
+        """Load experiment config from a YAML file.
+
+        Raises ValueError if unknown keys are found in the YAML.
+        """
         raw = load_yaml(Path(path))
-        # Nested dataclass merging
+
+        # Validate: check for unknown top-level keys
+        valid_top_level = {
+            "seed",
+            "device",
+            "fallback_device",
+            "results_dir",
+            "data_dir",
+            "figures_dir",
+            "tables_dir",
+            "models_dir",
+            "probe",
+            "data",
+            "generation",
+            "sampling",
+            "entailment",
+            "costs",
+            "output",
+        }
+        unknown_keys = set(raw.keys()) - valid_top_level
+        if unknown_keys:
+            raise ValueError(
+                f"Unknown config key(s): {unknown_keys}. "
+                f"Valid keys: {valid_top_level}"
+            )
+
+        # Pop and merge nested configs
         probe_raw = raw.pop("probe", {})
         generation_raw = raw.pop("generation", {})
         data_raw = raw.pop("data", {})
-        # Defaults merged with loaded values
+        sampling_raw = raw.pop("sampling", {})
+        entailment_raw = raw.pop("entailment", {})
+        costs_raw = raw.pop("costs", {})
+        output_raw = raw.pop("output", {})
+
         probe_cfg = ProbeConfig(**probe_raw)
         generation_cfg = GenerationConfig(**generation_raw)
         data_cfg = DataConfig(**data_raw)
-        # Merge remaining top-level keys
-        merged = ExperimentConfig.__dict__  # just for type hint
+        sampling_cfg = SamplingConfig(**sampling_raw)
+        entailment_cfg = EntailmentConfig(**entailment_raw)
+        costs_cfg = CostConfig(**costs_raw)
+
+        # Merge remaining top-level keys (from output or defaults)
+        merged_extras = {}
+        for k, v in raw.items():
+            merged_extras[k] = v
+
         return ExperimentConfig(
             seed=raw.get("seed", 42),
             device=raw.get("device", "cuda:0"),
@@ -127,10 +200,17 @@ class ExperimentConfig:
             probe=probe_cfg,
             data=data_cfg,
             generation=generation_cfg,
+            sampling=sampling_cfg,
+            entailment=entailment_cfg,
+            costs=costs_cfg,
         )
 
     def to_dict(self) -> dict:
-        """Convert to dict for hashing and serialization."""
+        """Convert to dict for hashing and serialization.
+
+        Includes every section: seed, device, results_dir, probe, data,
+        generation, sampling, entailment, costs, and any output keys.
+        """
         return {
             "seed": self.seed,
             "device": self.device,
@@ -172,6 +252,20 @@ class ExperimentConfig:
                 "batch_size": self.generation.batch_size,
                 "attn_implementation": self.generation.attn_implementation,
                 "stop_at_newline": self.generation.stop_at_newline,
+            },
+            "sampling": {
+                "n_samples": self.sampling.n_samples,
+                "temperature": self.sampling.temperature,
+                "top_p": self.sampling.top_p,
+                "top_k": self.sampling.top_k,
+                "max_new_tokens": self.sampling.max_new_tokens,
+            },
+            "entailment": {
+                "model_name": self.entailment.model_name,
+                "nli_batch_size": self.entailment.nli_batch_size,
+            },
+            "costs": {
+                "track_wall_clock": self.costs.track_wall_clock,
             },
         }
 

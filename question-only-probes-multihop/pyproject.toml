@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=64.0", "wheel"]
-build-backend = "setuptools.backends._legacy:_Backend"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "qprobe"
@@ -20,15 +20,15 @@ dependencies = [
 ]
 
 [project.scripts]
-qprobe = "qprobe.__init__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
 
 [tool.ruff]
-enable = [" I", "E", "F", "N", "W", "A", "B", "C4", "P1", "T2", "TID", "TCH", "TID2", "TCH2"]
-select = ["E", "F", "N", "W", "A", "B", "C4", "P1", "T2"]
-extend-select = []
-line-length = 88
-ignore = ["E501", "W503"]  # allow long lines for docstrings, relax blank lines after imports
-
-[tool.pytest]
-testpaths = ["tests"]
-addopts = "-v"
+line-length = 100
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]

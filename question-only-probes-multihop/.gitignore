@@ -1,0 +1,14 @@
+# Results and data (generated, not committed)
+results/
+features
+*.npy
+*.npz
+__pycache__
+.ipynb_checkpoints
+.env
+
+# Notebooks (generated, can be committed if desired)
+notebooks/*.ipynb
+
+# Python bytecode
+**/*.pyc
