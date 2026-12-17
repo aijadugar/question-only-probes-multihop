@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -113,6 +115,18 @@ def test_cli_requires_a_stage_or_smoke(capsys):
     assert "Nothing to do" in capsys.readouterr().out
 
 
+def test_cli_refuses_a_results_dir_from_a_different_run(tmp_path, capsys):
+    from qprobe.cli import main
+
+    results = str(tmp_path / "results")
+    assert main(["--smoke", "--dry-run", "--results-dir", results]) == 0
+    capsys.readouterr()
+    # full run pointed at a smoke directory: refuse instead of mixing trees
+    code = main(["--stage", "prepare", "--dry-run", "--results-dir", results])
+    assert code == 2
+    assert "Refusing to resume" in capsys.readouterr().err
+
+
 def test_cli_rejects_unknown_dataset():
     from qprobe.cli import main
 
@@ -144,18 +158,96 @@ def test_all_eight_notebooks_exist_and_validate():
         nbformat.validate(nbformat.read(str(path), as_version=4))
 
 
-def test_first_cell_of_every_notebook_is_the_kaggle_setup():
+def _read_notebook(name):
     nbformat = pytest.importorskip("nbformat")
+    return nbformat.read(str(REPO_ROOT / "notebooks" / f"{name}.ipynb"), as_version=4)
+
+
+def _parameters_cell(notebook):
+    cells = [
+        cell
+        for cell in notebook.cells
+        if cell["cell_type"] == "code"
+        and "parameters" in cell.get("metadata", {}).get("tags", [])
+    ]
+    assert len(cells) == 1, "each notebook needs exactly one tagged parameters cell"
+    return cells[0]
+
+
+def _parameters_assigned_names(notebook) -> dict:
+    tree = ast.parse("".join(_parameters_cell(notebook)["source"]))
+    values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    try:
+                        values[target.id] = ast.literal_eval(node.value)
+                    except ValueError:
+                        values[target.id] = None
+    return values
+
+
+def test_first_cell_of_every_notebook_is_the_parameters_cell():
     for name in NOTEBOOK_NAMES:
-        notebook = nbformat.read(str(REPO_ROOT / "notebooks" / f"{name}.ipynb"), as_version=4)
-        setup = "".join(cell["source"] for cell in notebook.cells if cell["cell_type"] == "code")
+        notebook = _read_notebook(name)
+        first = notebook.cells[0]
+        assert "parameters" in first.get("metadata", {}).get("tags", []), name
+
+
+def test_every_notebook_defines_smoke_and_model_parameters():
+    for name in NOTEBOOK_NAMES:
+        values = _parameters_assigned_names(_read_notebook(name))
+        assert values.get("SMOKE") is False, name
+        assert values.get("MODEL") == "", name
+
+
+def test_every_notebook_has_the_kaggle_setup_and_passes_the_parameters():
+    for name in NOTEBOOK_NAMES:
+        notebook = _read_notebook(name)
+        code = [cell["source"] for cell in notebook.cells if cell["cell_type"] == "code"]
+        setup = "".join(code)
         assert 'GITHUB_USER = "aijadugar"' in setup
         assert "--no-deps" in setup
         assert "kaggle_secrets" in setup
-        assert "/kaggle/working/results" in setup
-        code_cells = [cell for cell in notebook.cells if cell["cell_type"] == "code"]
-        assert len(code_cells) <= 3, "notebooks must stay thin"
-        assert any("qprobe.pipeline" in cell["source"] for cell in code_cells)
+        assert '"/kaggle/working/results_smoke" if SMOKE else "/kaggle/working/results"' in setup
+        assert len(code) <= 3, "notebooks must stay thin"
+        pipeline_cell = next(cell for cell in code if "qprobe.pipeline" in cell)
+        assert "smoke=SMOKE" in pipeline_cell
+        assert "model=MODEL or None" in pipeline_cell
+
+
+def _script_papermill_param_names(script: str) -> set[str]:
+    names = set()
+    for line in script.splitlines():
+        if "PAYLOAD+=(-p" in line:
+            names.update(re.findall(r"-p\s+([A-Za-z_][A-Za-z0-9_]*)", line))
+    return names
+
+
+def test_kaggle_papermill_params_exist_in_every_parameters_cell():
+    """Every `-p NAME` must be a variable defined in the parameters cell."""
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    names = _script_papermill_param_names(script)
+    assert {"SMOKE", "MODEL"} <= names, names
+    for notebook_name in NOTEBOOK_NAMES:
+        defined = set(_parameters_assigned_names(_read_notebook(notebook_name)))
+        assert names <= defined, f"{notebook_name}: undefined {names - defined}"
+
+
+def test_kaggle_script_uses_done_markers_and_safe_array_expansion():
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    # A bare non-empty test on the executed notebook is not proof of success.
+    assert "[[ -s" not in script
+    assert ".done" in script and "DONE_MARKER" in script
+    assert "tail -n 40" in script
+    # old-bash-safe empty-array expansion under `set -u`
+    assert '${PAYLOAD[@]+"${PAYLOAD[@]}"}' in script
+    # smoke runs get their own roots
+    assert "results_smoke" in script and "executed_smoke" in script
+    # editable install falls back to PYTHONPATH without touching torch
+    assert "pip install -q --no-deps -e ." in script
+    assert 'export PYTHONPATH="${PWD}/src:' in script
 
 
 # --------------------------------------------------------------------------- #
