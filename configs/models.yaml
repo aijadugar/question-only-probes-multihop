@@ -1,0 +1,39 @@
+# Model configurations - verify each loads before a long run.
+#
+# `primary`/`fallback` in configs/default.yaml select one of these keys; a full
+# Hugging Face id (org/name) can also be passed directly to --model.
+models:
+  qwen25_3b:
+    huggingface_id: "Qwen/Qwen2.5-3B-Instruct"
+    dtype: "float16"  # T4 has no native bfloat16, load in float16
+    max_new_tokens: 24
+    chat_template: "qwen2"
+    gated: false
+    notes: "Primary model; 3B parameters; T4 compatible in float16"
+
+  phi3_5_mini:
+    huggingface_id: "microsoft/Phi-3.5-mini-instruct"
+    dtype: "float16"
+    max_new_tokens: 24
+    chat_template: "phi-3"
+    gated: false
+    notes: "3.8B parameters; T4 compatible in float16"
+
+  llama32_3b:
+    huggingface_id: "meta-llama/Llama-3.2-3B-Instruct"
+    dtype: "float16"
+    max_new_tokens: 24
+    chat_template: "llama-3"
+    gated: true
+    notes: "3B parameters; gated model requiring HF_TOKEN; skipped cleanly when no token"
+
+  tiny_debug:
+    huggingface_id: "hf-internal-testing/tiny-random-LlamaForCausalLM"
+    dtype: "float32"  # 2 layers, 16 hidden units: nothing to gain from fp16
+    max_new_tokens: 8
+    chat_template: "llama-3"
+    gated: false
+    notes: >
+      Random-weight model used ONLY to exercise the pipeline end to end on CPU
+      (smoke run, integration tests). Its answers are meaningless; never report
+      numbers produced with it as results.
