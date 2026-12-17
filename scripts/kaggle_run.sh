@@ -14,8 +14,6 @@ GITHUB_USER="${GITHUB_USER:-aijadugar}"
 REPO="${REPO:-question-only-probes-multihop}"
 WORKSPACE="${WORKSPACE:-/kaggle/working}"
 REPO_DIR="${WORKSPACE}/${REPO}"
-RESULTS_DIR="${WORKSPACE}/results"
-EXEC_DIR="${RESULTS_DIR}/executed_notebooks"
 
 SMOKE=0
 MODEL=""
@@ -46,6 +44,20 @@ if [[ ! "${FROM_IDX}" =~ ^[0-9]+$ || ! "${TO_IDX}" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+# A smoke run and a full run never share a tree: separate results root,
+# separate executed-notebook root, separate zip.
+if [[ "${SMOKE}" -eq 1 ]]; then
+  RESULTS_DIR="${WORKSPACE}/results_smoke"
+  EXEC_DIR="${WORKSPACE}/executed_smoke"
+  RESULTS_ZIP="${WORKSPACE}/results_smoke.zip"
+  MODE_LABEL="smoke"
+else
+  RESULTS_DIR="${WORKSPACE}/results"
+  EXEC_DIR="${RESULTS_DIR}/executed_notebooks"
+  RESULTS_ZIP="${WORKSPACE}/results.zip"
+  MODE_LABEL="full"
+fi
+
 log() { printf '\n=== %s ===\n' "$*"; }
 
 # ---------------------------------------------------------------------------
@@ -70,7 +82,14 @@ cd "${REPO_DIR}"
 # 2. Install without upgrading torch / transformers
 # ---------------------------------------------------------------------------
 log "Installing package (--no-deps) and Kaggle extras"
-pip install -q --no-deps --no-build-isolation -e .
+# Editable install first; if the preinstalled setuptools refuses it, fall back
+# to PYTHONPATH. Neither branch may touch Kaggle's torch / transformers.
+if pip install -q --no-deps -e .; then
+  echo "qprobe installed in editable mode"
+else
+  echo "WARNING: editable install failed; falling back to PYTHONPATH=${PWD}/src" >&2
+  export PYTHONPATH="${PWD}/src:${PYTHONPATH:-}"
+fi
 pip install -q -r requirements-kaggle.txt
 python -c "import torch, transformers; print('torch', torch.__version__, '| transformers', transformers.__version__)"
 
@@ -118,7 +137,7 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Papermill execution of notebooks 00..07
 # ---------------------------------------------------------------------------
-mkdir -p "${RESULTS_DIR}" "${EXEC_DIR}" /kaggle/working
+mkdir -p "${RESULTS_DIR}" "${EXEC_DIR}" "${WORKSPACE}"
 
 NOTEBOOKS=(
   00_kaggle_setup
@@ -131,9 +150,17 @@ NOTEBOOKS=(
   07_figures_tables_paper
 )
 
+# papermill only understands `-p NAME VALUE`; the names must exist in each
+# notebook's tagged "parameters" cell (asserted by tests/test_scripts_and_cli.py).
 PAYLOAD=()
-[[ "${SMOKE}" -eq 1 ]] && PAYLOAD+=(--smoke)
-[[ -n "${MODEL}" ]] && PAYLOAD+=(--model "${MODEL}")
+if [[ "${SMOKE}" -eq 1 ]]; then
+  PAYLOAD+=(-p SMOKE True)
+else
+  PAYLOAD+=(-p SMOKE False)
+fi
+if [[ -n "${MODEL}" ]]; then
+  PAYLOAD+=(-p MODEL "${MODEL}")
+fi
 
 finalize() {
   local exit_code=$?
@@ -142,7 +169,7 @@ finalize() {
   fi
   log "Packaging results (exit code ${exit_code})"
   ZIPPED=1
-  python - "${RESULTS_DIR}" "${WORKSPACE}/results.zip" "${INCLUDE_FEATURES}" <<'PY' || true
+  python - "${RESULTS_DIR}" "${RESULTS_ZIP}" "${INCLUDE_FEATURES}" <<'PY' || true
 import sys, zipfile
 from pathlib import Path
 results, target, include_features = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "1"
@@ -184,25 +211,30 @@ for INDEX in "${!NOTEBOOKS[@]}"; do
   fi
   INPUT="${REPO_DIR}/notebooks/${NAME}.ipynb"
   OUTPUT="${EXEC_DIR}/${NAME}.executed.ipynb"
-  LOGFILE="${RESULTS_DIR}/executed_notebooks/${NAME}.log"
+  LOGFILE="${EXEC_DIR}/${NAME}.log"
+  DONE_MARKER="${EXEC_DIR}/${NAME}.done"
 
   if [[ ! -f "${INPUT}" ]]; then
     echo "ERROR: missing notebook ${INPUT}" >&2
     exit 1
   fi
-  if [[ -s "${OUTPUT}" ]]; then
-    echo "Skipping ${NAME}: executed copy already exists (resume)"
+  # Only a marker written after papermill exited 0 proves the notebook finished.
+  # An executed file alone may be a half-written copy from an interrupted run.
+  if [[ -f "${DONE_MARKER}" ]]; then
+    echo "Skipping ${NAME}: ${DONE_MARKER} exists (resume)"
     continue
   fi
 
-  log "Running ${NAME}"
+  log "Running ${NAME} (${MODE_LABEL} mode)"
   START=$(date +%s)
-  if ! papermill "${INPUT}" "${OUTPUT}" "${PAYLOAD[@]}" --log-output --no-progress-bar >"${LOGFILE}" 2>&1; then
-    echo "ERROR: notebook ${NAME} failed. See ${LOGFILE}" >&2
-    tail -n 60 "${LOGFILE}" >&2 || true
+  # ${PAYLOAD[@]+"${PAYLOAD[@]}"} keeps `set -u` happy on old bash when empty.
+  if ! papermill "${INPUT}" "${OUTPUT}" ${PAYLOAD[@]+"${PAYLOAD[@]}"} --log-output --no-progress-bar >"${LOGFILE}" 2>&1; then
+    echo "ERROR: notebook ${NAME} failed. Last 40 log lines (${LOGFILE}):" >&2
+    tail -n 40 "${LOGFILE}" >&2 || true
     exit 1
   fi
   END=$(date +%s)
+  : >"${DONE_MARKER}"
   echo "Finished ${NAME} in $((END - START))s"
 done
 
@@ -211,7 +243,8 @@ done
 # ---------------------------------------------------------------------------
 log "Building paper assets"
 if [[ -f "${RESULTS_DIR}/metrics/triviaqa.json" ]]; then
-  python scripts/make_paper_assets.py || echo "WARNING: paper asset build failed; results are still zipped"
+  python scripts/make_paper_assets.py --results-dir "${RESULTS_DIR}" \
+    || echo "WARNING: paper asset build failed; results are still zipped"
 else
   echo "No real metrics yet; building clearly-labelled demo assets instead"
   python scripts/make_paper_assets.py --demo || echo "WARNING: demo asset build failed"
@@ -222,7 +255,7 @@ fi
 # ---------------------------------------------------------------------------
 log "Done"
 echo "Download from the Kaggle output panel:"
-echo "  ${WORKSPACE}/results.zip"
+echo "  ${RESULTS_ZIP}"
 echo "  ${WORKSPACE}/paper_assets.zip"
 trap - EXIT
 finalize
