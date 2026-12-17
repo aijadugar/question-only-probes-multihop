@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Single command for a Kaggle notebook (Accelerator: GPU T4 x2, Internet: On).
+#
+#   bash scripts/kaggle_run.sh [--smoke] [--model qwen25_3b] [--from N] [--to M]
+#                              [--include-features] [--no-zip]
+#
+# Clones/pulls the repo, installs the package without touching Kaggle's
+# torch/transformers, runs the preflight, executes notebooks 00-07 with
+# papermill (stopping at the first failure), then zips the results and the
+# paper assets. A failure trap still zips whatever completed.
+set -euo pipefail
+
+GITHUB_USER="${GITHUB_USER:-aijadugar}"
+REPO="${REPO:-question-only-probes-multihop}"
+WORKSPACE="${WORKSPACE:-/kaggle/working}"
+REPO_DIR="${WORKSPACE}/${REPO}"
+RESULTS_DIR="${WORKSPACE}/results"
+EXEC_DIR="${RESULTS_DIR}/executed_notebooks"
+
+SMOKE=0
+MODEL=""
+FROM_IDX=0
+TO_IDX=7
+INCLUDE_FEATURES=0
+NO_ZIP=0
+
+usage() {
+  grep '^#' "$0" | sed 's/^# \{0,1\}//' | head -n 12
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --smoke) SMOKE=1; shift ;;
+    --model) MODEL="${2:?--model needs a value}"; shift 2 ;;
+    --from) FROM_IDX="${2:?--from needs a value}"; shift 2 ;;
+    --to) TO_IDX="${2:?--to needs a value}"; shift 2 ;;
+    --include-features) INCLUDE_FEATURES=1; shift ;;
+    --no-zip) NO_ZIP=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [[ ! "${FROM_IDX}" =~ ^[0-9]+$ || ! "${TO_IDX}" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --from/--to must be integers" >&2
+  exit 2
+fi
+
+log() { printf '\n=== %s ===\n' "$*"; }
+
+# ---------------------------------------------------------------------------
+# 1. Locate or clone the repository
+# ---------------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/../pyproject.toml" ]]; then
+  REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  log "Using existing checkout: ${REPO_DIR}"
+else
+  if [[ -d "${REPO_DIR}/.git" ]]; then
+    log "Updating ${REPO_DIR}"
+    git -C "${REPO_DIR}" pull --ff-only || echo "WARNING: git pull failed; using the existing checkout"
+  else
+    log "Cloning https://github.com/${GITHUB_USER}/${REPO}.git"
+    git clone "https://github.com/${GITHUB_USER}/${REPO}.git" "${REPO_DIR}"
+  fi
+fi
+cd "${REPO_DIR}"
+
+# ---------------------------------------------------------------------------
+# 2. Install without upgrading torch / transformers
+# ---------------------------------------------------------------------------
+log "Installing package (--no-deps) and Kaggle extras"
+pip install -q --no-deps --no-build-isolation -e .
+pip install -q -r requirements-kaggle.txt
+python -c "import torch, transformers; print('torch', torch.__version__, '| transformers', transformers.__version__)"
+
+# ---------------------------------------------------------------------------
+# 3. GPUs, HF token, gated models
+# ---------------------------------------------------------------------------
+log "GPU inventory"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi
+else
+  echo "WARNING: nvidia-smi not found"
+fi
+GPU_COUNT="$(python - <<'PY'
+try:
+    import torch
+    print(torch.cuda.device_count() if torch.cuda.is_available() else 0)
+except Exception:
+    print(0)
+PY
+)"
+echo "Detected GPU count: ${GPU_COUNT}"
+if [[ "${GPU_COUNT}" -lt 2 ]]; then
+  echo "WARNING: fewer than 2 GPUs; the NLI model will share cuda:0 (or run on CPU)."
+fi
+
+if [[ -n "${HF_TOKEN:-}" ]]; then
+  log "HF_TOKEN is set; gated models are permitted"
+else
+  log "HF_TOKEN is not set; gated models will be skipped"
+  if [[ "${MODEL}" == "llama32_3b" || "${MODEL}" == *"Llama-3"* ]]; then
+    echo "WARNING: ${MODEL} is gated and HF_TOKEN is unset; falling back to the default model."
+    MODEL=""
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Preflight
+# ---------------------------------------------------------------------------
+log "Preflight: scripts/verify_setup.py --kaggle"
+if ! python scripts/verify_setup.py --kaggle; then
+  echo "ERROR: preflight failed; fix the issues above before running the pipeline." >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Papermill execution of notebooks 00..07
+# ---------------------------------------------------------------------------
+mkdir -p "${RESULTS_DIR}" "${EXEC_DIR}" /kaggle/working
+
+NOTEBOOKS=(
+  00_kaggle_setup
+  01_prepare_data
+  02_generate_and_extract
+  03_sampling_semantic_entropy
+  04_verbalized_and_ptrue
+  05_train_probes
+  06_evaluate_transfer
+  07_figures_tables_paper
+)
+
+PAYLOAD=()
+[[ "${SMOKE}" -eq 1 ]] && PAYLOAD+=(--smoke)
+[[ -n "${MODEL}" ]] && PAYLOAD+=(--model "${MODEL}")
+
+finalize() {
+  local exit_code=$?
+  if [[ "${NO_ZIP}" -eq 1 || "${ZIPPED:-0}" -eq 1 ]]; then
+    return "${exit_code}"
+  fi
+  log "Packaging results (exit code ${exit_code})"
+  ZIPPED=1
+  python - "${RESULTS_DIR}" "${WORKSPACE}/results.zip" "${INCLUDE_FEATURES}" <<'PY' || true
+import sys, zipfile
+from pathlib import Path
+results, target, include_features = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "1"
+if not results.exists():
+    print("no results directory; nothing to zip")
+    raise SystemExit(0)
+with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(results.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(results)
+        if not include_features and (path.suffix in {".npy", ".npz"} or "features" in rel.parts):
+            continue
+        archive.write(path, str(rel))
+print(f"wrote {target} ({target.stat().st_size / 1024**2:.1f} MB)")
+PY
+  if [[ -d "${REPO_DIR}/paper_assets" ]]; then
+    (cd "${REPO_DIR}" && python - <<'PY' || true
+import zipfile
+from pathlib import Path
+source = Path("paper_assets")
+target = Path("/kaggle/working/paper_assets.zip")
+with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(source.rglob("*")):
+        if path.is_file():
+            archive.write(path, str(path))
+print(f"wrote {target} ({target.stat().st_size / 1024**2:.1f} MB)")
+PY
+    )
+  fi
+  return "${exit_code}"
+}
+trap finalize EXIT
+
+for INDEX in "${!NOTEBOOKS[@]}"; do
+  NAME="${NOTEBOOKS[${INDEX}]}"
+  if (( INDEX < FROM_IDX || INDEX > TO_IDX )); then
+    continue
+  fi
+  INPUT="${REPO_DIR}/notebooks/${NAME}.ipynb"
+  OUTPUT="${EXEC_DIR}/${NAME}.executed.ipynb"
+  LOGFILE="${RESULTS_DIR}/executed_notebooks/${NAME}.log"
+
+  if [[ ! -f "${INPUT}" ]]; then
+    echo "ERROR: missing notebook ${INPUT}" >&2
+    exit 1
+  fi
+  if [[ -s "${OUTPUT}" ]]; then
+    echo "Skipping ${NAME}: executed copy already exists (resume)"
+    continue
+  fi
+
+  log "Running ${NAME}"
+  START=$(date +%s)
+  if ! papermill "${INPUT}" "${OUTPUT}" "${PAYLOAD[@]}" --log-output --no-progress-bar >"${LOGFILE}" 2>&1; then
+    echo "ERROR: notebook ${NAME} failed. See ${LOGFILE}" >&2
+    tail -n 60 "${LOGFILE}" >&2 || true
+    exit 1
+  fi
+  END=$(date +%s)
+  echo "Finished ${NAME} in $((END - START))s"
+done
+
+# ---------------------------------------------------------------------------
+# 6. Paper assets
+# ---------------------------------------------------------------------------
+log "Building paper assets"
+if [[ -f "${RESULTS_DIR}/metrics/triviaqa.json" ]]; then
+  python scripts/make_paper_assets.py || echo "WARNING: paper asset build failed; results are still zipped"
+else
+  echo "No real metrics yet; building clearly-labelled demo assets instead"
+  python scripts/make_paper_assets.py --demo || echo "WARNING: demo asset build failed"
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Where to download
+# ---------------------------------------------------------------------------
+log "Done"
+echo "Download from the Kaggle output panel:"
+echo "  ${WORKSPACE}/results.zip"
+echo "  ${WORKSPACE}/paper_assets.zip"
+trap - EXIT
+finalize
+echo "zips written."
