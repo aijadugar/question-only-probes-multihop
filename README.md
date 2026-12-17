@@ -160,7 +160,7 @@ bash scripts/kaggle_run.sh --smoke     # then run without --smoke for the paper 
 | AUROC by MuSiQue hop count | `paper_assets/tables/auroc_by_hops.tex` |
 | Grouped AUROC bars, AUROC-by-layer, transfer gap, hops, selective accuracy, cost-vs-AUROC, reliability, accuracy-by-dataset | `paper_assets/figures/*.png` (300 dpi) and `*.pdf` ← `results/metrics/`, `results/probes/`, `results/costs.json` |
 | Every number quoted in prose | `paper_assets/values.tex` as `\Val...` macros + `values.json` |
-| Overleaf upload | `paper_assets/` and `paper_assets.zip` (see `README_UPLOAD.txt`) |
+| Overleaf upload | the self-contained `paper_assets/` folder and `paper_assets.zip` (see `README_UPLOAD.txt`) |
 | README results table | the block below, filled by `scripts/make_paper_assets.py` |
 
 ## Reproducibility
@@ -212,9 +212,13 @@ Models: `Qwen/Qwen2.5-3B-Instruct` [qwen2024qwen25](paper/references.bib) by def
 * **Llama-3.2-3B-Instruct** is gated: its model card could not be read without an
   access token, so `references.bib` contains only the repository reference for it, not
   a technical-report citation.
-* **LaTeX compilation** is attempted only when `latexmk`/`pdflatex` is on `PATH`;
-  otherwise `make_paper_assets.py` reports `compile: skipped`. The shipped `paper/main.tex`
-  is a skeleton: it `\input`s assets and contains no typed result numbers.
+* **LaTeX compilation** is attempted with `latexmk` inside the bundle folder; when it
+  is absent, `make_paper_assets.py` prints `LaTeX compile: SKIPPED (...)` and exits 0.
+  A failing compile in a bundle that does have `latexmk` exits non-zero.
+* **The bundle is self-contained**: `main.tex`, `references.bib`, `formulas.tex`,
+  `values.tex`, `figures/`, `diagrams/` and `tables/` all live in one folder, with
+  `\input`/`\includegraphics` paths relative to it. `paper/main.tex` is the same
+  skeleton and contains no typed result numbers.
 * **`paper_assets/` is empty on a fresh checkout** until real results exist; the demo
   build (`scripts/make_paper_assets.py --demo`) writes loudly-labelled synthetic assets
   to `paper_assets_demo/` and `results_demo/` instead, and real mode refuses to run
