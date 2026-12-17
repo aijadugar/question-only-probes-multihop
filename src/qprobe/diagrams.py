@@ -11,6 +11,7 @@ on the same code produces **byte-identical** files (asserted by
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
@@ -22,6 +23,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 DIAGRAM_FORMATS: Tuple[str, ...] = ("svg", "pdf", "png")
+# Fixed DPI and fixed build timestamps: rerunning the generator must not dirty
+# git, even in a different process on a different day.
+DIAGRAM_DPI = 300
+# UTC-aware: matplotlib prints the offset, so a naive datetime would embed the
+# build machine's timezone. UTC keeps the PDF identical across machines.
+FIXED_TIMESTAMP = datetime.datetime(2024, 1, 1, 0, 0, 0, tzinfo=datetime.timezone.utc)
 
 INK = "#1f1f1f"
 BOX_FILL = "#eef3f8"
@@ -34,10 +41,16 @@ GREEN = "#009e73"
 
 
 def _fixed_metadata(fmt: str) -> Dict[str, object]:
+    """Metadata with no wall-clock or machine-dependent fields."""
     if fmt == "svg":
         return {"Creator": "qprobe", "Date": None}
     if fmt == "pdf":
-        return {"Creator": "qprobe", "Producer": "qprobe", "CreationDate": None, "ModDate": None}
+        return {
+            "Creator": "qprobe",
+            "Producer": "qprobe",
+            "CreationDate": FIXED_TIMESTAMP,
+            "ModDate": FIXED_TIMESTAMP,
+        }
     return {"Software": "qprobe"}
 
 
@@ -51,7 +64,7 @@ def save_diagram(fig, stem: Path | str, formats: Sequence[str] = DIAGRAM_FORMATS
         fig.savefig(
             target,
             format=fmt,
-            dpi=300,
+            dpi=DIAGRAM_DPI,
             bbox_inches="tight",
             pad_inches=0.05,
             metadata=_fixed_metadata(fmt),
