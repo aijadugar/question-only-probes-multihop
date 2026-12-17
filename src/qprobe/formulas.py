@@ -162,6 +162,18 @@ def ref_transfer_gap(in_domain_auroc: float, transfer_auroc: float) -> float:
 # --------------------------------------------------------------------------- #
 
 
+def _split(*lines: str, indent: str = "  ") -> str:
+    """Wrap aligned equation lines in amsmath ``split``.
+
+    ``split`` (not bare ``\\qquad``) is what keeps the wide equations inside the
+    text block: every physical row is short, so no formula overflows the margin.
+    The result is valid both inside ``equation`` in LaTeX and inside ``$$`` in
+    the markdown mirror.
+    """
+    rows = (" \\\\\n" + indent).join(lines)
+    return "\\begin{split}\n" + indent + rows + "\n\\end{split}"
+
+
 @dataclass(frozen=True)
 class Formula:
     """One paper equation and its independent numpy reference."""
@@ -189,9 +201,9 @@ FORMULAS: Dict[str, Formula] = {
     "tokenentropy": Formula(
         key="eq:tokenentropy",
         title="Mean token entropy",
-        latex=(
-            r"\bar{H}(x) = \frac{1}{T}\sum_{t=1}^{T}H_t,\qquad "
-            r"H_t = -\sum_{v\in\mathcal{V}}p_t(v)\log p_t(v)"
+        latex=_split(
+            r"\bar{H}(x) &= \frac{1}{T}\sum_{t=1}^{T}H_t, ",
+            r"H_t &= -\sum_{v\in\mathcal{V}}p_t(v)\log p_t(v)",
         ),
         description=(
             "Entropy of the next-token distribution at each answer position, averaged over "
@@ -202,9 +214,9 @@ FORMULAS: Dict[str, Formula] = {
     "semanticentropy": Formula(
         key="eq:semanticentropy",
         title="Discrete semantic entropy",
-        latex=(
-            r"H_{\mathrm{SE}}(x) = -\sum_{k=1}^{K}p(C_k\mid x)\log p(C_k\mid x),\qquad "
-            r"p(C_k\mid x) = \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C_k\right]"
+        latex=_split(
+            r"H_{\mathrm{SE}}(x) &= -\sum_{k=1}^{K}p(C_k\mid x)\log p(C_k\mid x), ",
+            r"p(C_k\mid x) &= \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C_k\right]",
         ),
         description=(
             "Entropy of the cluster-size distribution over N sampled answers, with clusters "
@@ -215,9 +227,10 @@ FORMULAS: Dict[str, Formula] = {
     "selfconsistency": Formula(
         key="eq:selfconsistency",
         title="Self-consistency",
-        latex=(
-            r"\mathrm{SC}(x) = \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in "
-            r"C(a_{\mathrm{greedy}})\right],\qquad E_{\mathrm{SC}}(x) = 1-\mathrm{SC}(x)"
+        latex=_split(
+            r"\mathrm{SC}(x) &= \frac{1}{N}\sum_{j=1}^{N}"
+            r"\mathbf{1}\!\left[s_j\in C(a_{\mathrm{greedy}})\right], ",
+            r"E_{\mathrm{SC}}(x) &= 1-\mathrm{SC}(x)",
         ),
         description=(
             "Fraction of the N samples clustered with the greedy answer; the error score is "
@@ -228,9 +241,9 @@ FORMULAS: Dict[str, Formula] = {
     "ptrue": Formula(
         key="eq:ptrue",
         title="P(True)",
-        latex=(
-            r"P(\mathrm{True}\mid x) = \frac{p_T}{p_T+p_F},\qquad "
-            r"E_{\mathrm{PTrue}}(x) = 1-P(\mathrm{True}\mid x)"
+        latex=_split(
+            r"P(\mathrm{True}\mid x) &= \frac{p_T}{p_T+p_F}, ",
+            r"E_{\mathrm{PTrue}}(x) &= 1-P(\mathrm{True}\mid x)",
         ),
         description=(
             "Normalized next-token probability of True over True+False after the P(True) "
@@ -241,10 +254,10 @@ FORMULAS: Dict[str, Formula] = {
     "probe": Formula(
         key="eq:probe",
         title="Question-only (TBG) probe",
-        latex=(
-            r"p(\mathrm{wrong}\mid x) = \sigma\!\left(w^{\top}z+b\right),\qquad "
-            r"z = \frac{h_{\mathrm{TBG}}^{(\ell)}-\mu_{\mathrm{train}}}"
-            r"{\mathrm{sd}_{\mathrm{train}}}"
+        latex=_split(
+            r"p(\mathrm{wrong}\mid x) &= \sigma\!\left(w^{\top}z+b\right), ",
+            r"z &= \frac{h_{\mathrm{TBG}}^{(\ell)}-\mu_{\mathrm{train}}}"
+            r"{\mathrm{sd}_{\mathrm{train}}}",
         ),
         description=(
             "Linear probe on the layer-l hidden state at the last prompt token (TBG), "
@@ -255,9 +268,10 @@ FORMULAS: Dict[str, Formula] = {
     "probeobjective": Formula(
         key="eq:probeobjective",
         title="Probe training objective",
-        latex=(
-            r"\min_{w,b}\;\frac{1}{2}\lVert w\rVert_2^2 + C\sum_{i=1}^{n}"
-            r"\log\!\left(1+\exp\!\left(-y_i\left(w^{\top}z_i+b\right)\right)\right)"
+        latex=_split(
+            r"\min_{w,b}\; &\frac{1}{2}\lVert w\rVert_2^2 ",
+            r"&+ C\sum_{i=1}^{n}\log\!\left(1+\exp\!\left(-y_i"
+            r"\left(w^{\top}z_i+b\right)\right)\right)",
         ),
         description=(
             "L2-regularized logistic loss as scikit-learn defines it; the penalty strength "
@@ -268,9 +282,9 @@ FORMULAS: Dict[str, Formula] = {
     "auroc": Formula(
         key="eq:auroc",
         title="AUROC of an error score",
-        latex=(
-            r"\mathrm{AUROC} = \Pr\!\left(s_{\mathrm{wrong}} > s_{\mathrm{right}}\right)"
-            r" + \tfrac{1}{2}\Pr\!\left(s_{\mathrm{wrong}} = s_{\mathrm{right}}\right)"
+        latex=_split(
+            r"\mathrm{AUROC} &= \Pr\!\left(s_{\mathrm{wrong}} > s_{\mathrm{right}}\right) ",
+            r"&\quad + \tfrac{1}{2}\Pr\!\left(s_{\mathrm{wrong}} = s_{\mathrm{right}}\right)",
         ),
         description=(
             "Probability that a wrong answer scores above a correct one, with half credit "
@@ -281,9 +295,9 @@ FORMULAS: Dict[str, Formula] = {
     "ece": Formula(
         key="eq:ece",
         title="Expected calibration error",
-        latex=(
-            r"\mathrm{ECE} = \sum_{b=1}^{B}\frac{\lvert B_b\rvert}{n}"
-            r"\left\lvert\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\right\rvert"
+        latex=_split(
+            r"\mathrm{ECE} &= \sum_{b=1}^{B}\frac{\lvert B_b\rvert}{n} ",
+            r"&\quad \cdot \left\lvert\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\right\rvert",
         ),
         description=(
             "Bin-weighted gap between observed error rate and mean predicted P(wrong) over "
@@ -315,9 +329,9 @@ FORMULAS: Dict[str, Formula] = {
     "aurac": Formula(
         key="eq:aurac",
         title="Area under the risk-coverage curve",
-        latex=(
-            r"\mathrm{AURAC} = \int_{0}^{1}r(c)\,\mathrm{d}c,\qquad "
-            r"r(c) = \frac{1}{\lceil cn\rceil}\sum_{i=1}^{\lceil cn\rceil}y_{(i)}"
+        latex=_split(
+            r"\mathrm{AURAC} &= \int_{0}^{1}r(c)\,\mathrm{d}c, ",
+            r"r(c) &= \frac{1}{\lceil cn\rceil}\sum_{i=1}^{\lceil cn\rceil}y_{(i)}",
         ),
         description=(
             "Risk (error rate) among the retained most-confident fraction c, integrated over "
@@ -340,9 +354,10 @@ FORMULAS: Dict[str, Formula] = {
     "transfergap": Formula(
         key="eq:transfergap",
         title="Transfer gap",
-        latex=(
-            r"\Delta_{\mathcal{D}} = \mathrm{AUROC}_{\mathrm{in\text{-}domain}}"
-            r"(\mathcal{D}) - \mathrm{AUROC}_{\mathrm{transfer}}(\mathcal{D})"
+        latex=_split(
+            r"\Delta_{\mathcal{D}} &= \mathrm{AUROC}_{\mathrm{in\text{-}domain}}"
+            r"(\mathcal{D}) ",
+            r"&\quad - \mathrm{AUROC}_{\mathrm{transfer}}(\mathcal{D})",
         ),
         description=(
             "AUROC lost when a probe trained on TriviaQA is applied to a multi-hop set, "
