@@ -1,14 +1,15 @@
-% Minimal paper skeleton -- generated layout, no typed results.
-% Upload paper_assets/ next to this file on Overleaf.
+% Self-contained paper bundle -- generated layout, no typed results.
+% Upload this folder (or <bundle>.zip) to Overleaf and compile main.tex:
+%   main.tex  references.bib  formulas.tex  values.tex
+%   figures/  diagrams/  tables/
 \documentclass[11pt]{article}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{hyperref}
-\graphicspath{{./paper_assets/figures/}{./paper_assets/diagrams/}}
+\graphicspath{{figures/}{diagrams/}}
 
-\input{./paper_assets/formulas}
-\input{./paper_assets/values}
+\input{values}
 
 \title{Does Reading the Question Transfer? Pre-Generation Probes for
 Hallucination Detection on Multi-Hop QA}
@@ -27,7 +28,8 @@ We ask whether a probe read \emph{before} any answer token exists transfers acro
 multi-hop datasets \cite{yang2018hotpotqa,ho2020constructing,trivedi2022musique}.
 
 \section{Method}
-\input{./paper_assets/tables/accuracy}
+\input{formulas}
+\input{tables/accuracy}
 
 \section{Results}
 \begin{figure}[!ht]
@@ -36,9 +38,9 @@ multi-hop datasets \cite{yang2018hotpotqa,ho2020constructing,trivedi2022musique}
   \caption{AUROC per detector and test set.}
 \end{figure}
 
-\input{./paper_assets/tables/auroc}
-\input{./paper_assets/tables/transfer_gap}
-\input{./paper_assets/tables/cost}
+\input{tables/auroc}
+\input{tables/transfer_gap}
+\input{tables/cost}
 
 \section{Conclusion}
 
