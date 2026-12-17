@@ -64,6 +64,27 @@ def test_write_formulas_creates_both_files(tmp_path):
     )
 
 
+def test_wide_formulas_use_split_so_they_stay_inside_the_margin():
+    """Each row of a wide equation is short enough not to overfull the text block."""
+    wide = (
+        "tokenentropy",
+        "semanticentropy",
+        "selfconsistency",
+        "ptrue",
+        "probe",
+        "probeobjective",
+        "auroc",
+        "ece",
+        "aurac",
+        "transfergap",
+    )
+    for key in wide:
+        assert r"\begin{split}" in formulas.FORMULAS[key].latex, key
+    for key, formula in formulas.FORMULAS.items():
+        for line in formula.latex.splitlines():
+            assert len(line) <= 110, f"{key}: line too long ({len(line)} chars): {line}"
+
+
 def test_label_to_macro_is_letters_only():
     for formula in formulas.FORMULAS.values():
         macro = formulas.label_to_macro(formula.key)
