@@ -1,0 +1,206 @@
+% References for "Does Reading the Question Transfer?"
+%
+% Every field below was checked against the source named in the entry:
+%   * ACL Anthology .bib endpoint (https://aclanthology.org/<id>.bib)
+%   * arXiv API metadata (http://export.arxiv.org/api/query?id_list=<id>)
+%   * Crossref (https://api.crossref.org/works/<doi>)
+%   * the model card on the Hugging Face Hub (for model citations)
+% No field was typed from memory. Entries whose model card could not be read
+% (gated repositories) are marked and carry only verifiable fields.
+
+% --------------------------------------------------------------------------
+% Probes and model self-knowledge
+% --------------------------------------------------------------------------
+
+@article{kadavath2022language,
+  title         = {Language Models (Mostly) Know What They Know},
+  author        = {Kadavath, Saurav and Conerly, Tom and Askell, Amanda and Henighan, Tom and Drain, Dawn and Perez, Ethan and Schiefer, Nicholas and Hatfield-Dodds, Zac and others},
+  journal       = {arXiv preprint arXiv:2207.05221},
+  year          = {2022},
+  eprint        = {2207.05221},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2207.05221}
+}
+
+@article{kossen2024semantic,
+  title         = {Semantic Entropy Probes: Robust and Cheap Hallucination Detection in {LLMs}},
+  author        = {Kossen, Jannik and Han, Jiatong and Razzak, Muhammed and Schut, Lisa and Malik, Shreshth and Gal, Yarin},
+  journal       = {arXiv preprint arXiv:2406.15927},
+  year          = {2024},
+  eprint        = {2406.15927},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2406.15927}
+}
+
+@article{orgad2024llms,
+  title         = {{LLMs} Know More Than They Show: On the Intrinsic Representation of {LLM} Hallucinations},
+  author        = {Orgad, Hadas and Toker, Michael and Gekhman, Zorik and Reichart, Roi and Szpektor, Idan and Kotek, Hadas and Belinkov, Yonatan},
+  journal       = {arXiv preprint arXiv:2410.02707},
+  year          = {2024},
+  eprint        = {2410.02707},
+  archivePrefix = {arXiv},
+  note          = {{ICLR} 2025},
+  url           = {https://arxiv.org/abs/2410.02707}
+}
+
+@inproceedings{azaria2023internal,
+  title     = {The Internal State of an {LLM} Knows When It{'}s Lying},
+  author    = {Azaria, Amos and Mitchell, Tom},
+  booktitle = {Findings of the Association for Computational Linguistics: EMNLP 2023},
+  pages     = {967--976},
+  year      = {2023},
+  address   = {Singapore},
+  publisher = {Association for Computational Linguistics},
+  doi       = {10.18653/v1/2023.findings-emnlp.68},
+  url       = {https://aclanthology.org/2023.findings-emnlp.68/}
+}
+
+@article{obeso2025realtime,
+  title         = {Real-Time Detection of Hallucinated Entities in Long-Form Generation},
+  author        = {Obeso, Oscar and Arditi, Andy and Ferrando, Javier and Freeman, Joshua and Holmes, Cameron and Nanda, Neel},
+  journal       = {arXiv preprint arXiv:2509.03531},
+  year          = {2025},
+  eprint        = {2509.03531},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2509.03531}
+}
+
+% --------------------------------------------------------------------------
+% Uncertainty, semantic entropy, self-consistency
+% --------------------------------------------------------------------------
+
+@inproceedings{kuhn2023semantic,
+  title     = {Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in Natural Language Generation},
+  author    = {Kuhn, Lorenz and Gal, Yarin and Farquhar, Sebastian},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023},
+  eprint    = {2302.09664},
+  archivePrefix = {arXiv},
+  url       = {https://arxiv.org/abs/2302.09664}
+}
+
+@article{farquhar2024detecting,
+  title   = {Detecting hallucinations in large language models using semantic entropy},
+  author  = {Farquhar, Sebastian and Kossen, Jannik and Kuhn, Lorenz and Gal, Yarin},
+  journal = {Nature},
+  volume  = {630},
+  number  = {8017},
+  pages   = {625--630},
+  year    = {2024},
+  doi     = {10.1038/s41586-024-07421-0},
+  url     = {https://doi.org/10.1038/s41586-024-07421-0}
+}
+
+@inproceedings{manakul2023selfcheckgpt,
+  title     = {{S}elf{C}heck{GPT}: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models},
+  author    = {Manakul, Potsawee and Liusie, Adian and Gales, Mark},
+  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing},
+  pages     = {9004--9017},
+  year      = {2023},
+  address   = {Singapore},
+  publisher = {Association for Computational Linguistics},
+  doi       = {10.18653/v1/2023.emnlp-main.557},
+  url       = {https://aclanthology.org/2023.emnlp-main.557/}
+}
+
+@inproceedings{tian2023just,
+  title     = {Just Ask for Calibration: Strategies for Eliciting Calibrated Confidence Scores from Language Models Fine-Tuned with Human Feedback},
+  author    = {Tian, Katherine and Mitchell, Eric and Zhou, Allan and Sharma, Archit and Rafailov, Rafael and Yao, Huaxiu and Finn, Chelsea and Manning, Christopher},
+  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing},
+  pages     = {5433--5442},
+  year      = {2023},
+  address   = {Singapore},
+  publisher = {Association for Computational Linguistics},
+  doi       = {10.18653/v1/2023.emnlp-main.330},
+  url       = {https://aclanthology.org/2023.emnlp-main.330/}
+}
+
+% --------------------------------------------------------------------------
+% Datasets
+% --------------------------------------------------------------------------
+
+@inproceedings{joshi2017triviaqa,
+  title     = {{T}rivia{QA}: A Large Scale Distantly Supervised Challenge Dataset for Reading Comprehension},
+  author    = {Joshi, Mandar and Choi, Eunsol and Weld, Daniel and Zettlemoyer, Luke},
+  booktitle = {Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)},
+  pages     = {1601--1611},
+  year      = {2017},
+  address   = {Vancouver, Canada},
+  publisher = {Association for Computational Linguistics},
+  doi       = {10.18653/v1/P17-1147},
+  url       = {https://aclanthology.org/P17-1147/}
+}
+
+@inproceedings{yang2018hotpotqa,
+  title         = {{HotpotQA}: A Dataset for Diverse, Explainable Multi-hop Question Answering},
+  author        = {Yang, Zhilin and Qi, Peng and Zhang, Saizheng and Bengio, Yoshua and Cohen, William W. and Salakhutdinov, Ruslan and Manning, Christopher D.},
+  booktitle     = {Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing},
+  year          = {2018},
+  eprint        = {1809.09600},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1809.09600}
+}
+
+@inproceedings{ho2020constructing,
+  title     = {Constructing A Multi-hop {QA} Dataset for Comprehensive Evaluation of Reasoning Steps},
+  author    = {Ho, Xanh and Duong Nguyen, Anh-Khoa and Sugawara, Saku and Aizawa, Akiko},
+  booktitle = {Proceedings of the 28th International Conference on Computational Linguistics},
+  pages     = {6609--6625},
+  year      = {2020},
+  address   = {Barcelona, Spain (Online)},
+  publisher = {International Committee on Computational Linguistics},
+  doi       = {10.18653/v1/2020.coling-main.580},
+  url       = {https://aclanthology.org/2020.coling-main.580/}
+}
+
+@article{trivedi2022musique,
+  title   = {{MuSiQue}: Multihop Questions via Single-hop Question Composition},
+  author  = {Trivedi, Harsh and Balasubramanian, Niranjan and Khot, Tushar and Sabharwal, Ashish},
+  journal = {Transactions of the Association for Computational Linguistics},
+  volume  = {10},
+  pages   = {539--554},
+  year    = {2022},
+  doi     = {10.1162/tacl_a_00475},
+  url     = {https://doi.org/10.1162/tacl_a_00475}
+}
+
+% --------------------------------------------------------------------------
+% Models used (entries follow the citation block on each model card)
+% --------------------------------------------------------------------------
+
+@misc{qwen2024qwen25,
+  title        = {{Qwen2.5}: A Party of Foundation Models},
+  author       = {{Qwen Team}},
+  year         = {2024},
+  month        = sep,
+  howpublished = {\url{https://qwenlm.github.io/blog/qwen2.5/}},
+  note         = {Citation form taken verbatim from the Qwen2.5-3B-Instruct model card}
+}
+
+@article{abdin2024phi3,
+  title         = {{Phi-3} Technical Report: A Highly Capable Language Model Locally on Your Phone},
+  author        = {Abdin, Marah and Aneja, Jyoti and Awadalla, Hany and Awadallah, Ahmed and others},
+  journal       = {arXiv preprint arXiv:2404.14219},
+  year          = {2024},
+  eprint        = {2404.14219},
+  archivePrefix = {arXiv},
+  note          = {Linked from the microsoft/Phi-3.5-mini-instruct model card},
+  url           = {https://arxiv.org/abs/2404.14219}
+}
+
+@misc{meta2024llama32,
+  title        = {{Llama 3.2}: 3B Instruction-Tuned Model},
+  author       = {{Meta AI}},
+  year         = {2024},
+  howpublished = {\url{https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct}},
+  note         = {Gated model card: it could not be read without an access token, so only the repository reference is given}
+}
+
+@inproceedings{he2021deberta,
+  title     = {{DeBERTa}: Decoding-Enhanced {BERT} with Disentangled Attention},
+  author    = {He, Pengcheng and Liu, Xiaodong and Gao, Jianfeng and Chen, Weizhu},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2021},
+  url       = {https://openreview.net/forum?id=XPZIaotutsD},
+  note      = {Citation form taken from the microsoft/deberta-large-mnli model card}
+}
