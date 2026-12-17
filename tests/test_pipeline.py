@@ -11,6 +11,8 @@ from qprobe.config import load_config
 from qprobe.data.schema import Example
 from qprobe.data.splits import read_split, write_split
 from qprobe.pipeline import (
+    RUN_META_FILENAME,
+    RunMetaMismatch,
     _gather_scores,
     _labels_for_split,
     build_context,
@@ -208,6 +210,57 @@ def test_dry_run_runs_every_stage_without_a_model(tmp_path):
         "paper",
     ]
     assert ctx.model is None
+
+
+def test_run_meta_records_mode_samples_and_model(tmp_path):
+    ctx = build_context(results_dir=tmp_path / "results", datasets=(DATASET,), smoke=True)
+    meta = json.loads((ctx.path(RUN_META_FILENAME)).read_text(encoding="utf-8"))
+    assert meta == {"mode": "smoke", "n_samples": 3, "model": ctx.model_id}
+
+
+def test_full_run_meta_uses_the_configured_sample_count(tmp_path):
+    ctx = build_context(results_dir=tmp_path / "results", datasets=(DATASET,))
+    meta = json.loads((ctx.path(RUN_META_FILENAME)).read_text(encoding="utf-8"))
+    assert meta["mode"] == "full"
+    assert meta["n_samples"] == int(ctx.config.sampling.n_samples)
+    assert meta["n_samples"] != 3
+
+
+def test_resume_refuses_a_mode_mismatch(tmp_path):
+    results = tmp_path / "results"
+    build_context(results_dir=results, datasets=(DATASET,))
+    with pytest.raises(RunMetaMismatch) as excinfo:
+        build_context(results_dir=results, datasets=(DATASET,), smoke=True)
+    message = str(excinfo.value)
+    assert "Refusing to resume" in message
+    assert "mode" in message and "n_samples" in message
+
+
+def test_resume_refuses_a_model_mismatch(tmp_path):
+    results = tmp_path / "results"
+    build_context(results_dir=results, datasets=(DATASET,))
+    with pytest.raises(RunMetaMismatch, match="model"):
+        build_context(results_dir=results, datasets=(DATASET,), model="phi3_5_mini")
+
+
+def test_no_resume_rewrites_a_mismatched_meta(tmp_path):
+    results = tmp_path / "results"
+    build_context(results_dir=results, datasets=(DATASET,))
+    ctx = build_context(results_dir=results, datasets=(DATASET,), smoke=True, resume=False)
+    meta = json.loads((ctx.path(RUN_META_FILENAME)).read_text(encoding="utf-8"))
+    assert meta["mode"] == "smoke"
+    assert meta["n_samples"] == 3
+
+
+def test_smoke_defaults_to_a_separate_results_root(tmp_path, monkeypatch):
+    import qprobe.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "REPO_ROOT", tmp_path)
+    ctx = build_context(
+        config=load_config("configs/default.yaml"), datasets=(DATASET,), smoke=True
+    )
+    assert ctx.results_dir == tmp_path / "results_smoke"
+    assert ctx.results_dir != tmp_path / "results"
 
 
 def test_cross_dataset_duplicates_are_removed_from_target_test(tmp_path):
