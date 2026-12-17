@@ -38,22 +38,29 @@ checkout and will `git pull` instead of cloning:
 ## What the script does
 
 1. Finds the repo folder, otherwise clones (or `git pull`s) it into `/kaggle/working`.
-2. `pip install -q --no-deps --no-build-isolation -e .` and
+2. Tries `pip install -q --no-deps -e .`; if the preinstalled setuptools refuses it,
+   falls back to `export PYTHONPATH="$PWD/src:$PYTHONPATH"` with a warning. Then
    `pip install -q -r requirements-kaggle.txt` — **torch and transformers are never
    upgraded**, so Kaggle's CUDA builds stay intact.
 3. Prints `nvidia-smi` and the detected GPU count, warns when fewer than 2 GPUs are
    visible, reads `HF_TOKEN` if it is exported, and falls back off gated models when
    it is not.
 4. Runs `python scripts/verify_setup.py --kaggle` as a preflight and stops on failure.
-5. Executes notebooks `00`–`07` in order with papermill, writing the executed copy and
-   a log per notebook to `/kaggle/working/results/executed_notebooks/`, and printing
-   the elapsed time per notebook. It stops at the first failure and prints the tail of
-   that notebook's log.
-6. Is resumable: a rerun skips notebooks whose executed copy already exists, and every
-   pipeline stage appends to JSONL and resumes from the last saved record.
-7. Builds the paper assets (`scripts/make_paper_assets.py`) and zips the results to
-   `/kaggle/working/results.zip` and the assets to `/kaggle/working/paper_assets.zip`.
-   A `trap` guarantees the zips are written even when a step fails.
+5. Executes notebooks `00`–`07` in order with papermill, passing the run mode with
+   `-p SMOKE True|False` (and `-p MODEL <id>` when `--model` is set). A smoke run
+   writes to `/kaggle/working/results_smoke/` and `/kaggle/working/executed_smoke/`;
+   a full run uses `/kaggle/working/results/` (executed copies under
+   `results/executed_notebooks/`). It stops at the first failure and prints the last
+   40 lines of that notebook's log.
+6. Is resumable: a rerun skips a notebook only when its `<name>.done` marker exists
+   (written after papermill exits 0), and every pipeline stage appends to JSONL and
+   resumes from the last saved record. `results/run_meta.json` records the mode,
+   sample count and model; the pipeline refuses to resume a directory produced by a
+   different run.
+7. Builds the paper assets (`scripts/make_paper_assets.py --results-dir <results>`)
+   and zips the results to `/kaggle/working/results.zip` (`results_smoke.zip` for a
+   smoke run) and the assets to `/kaggle/working/paper_assets.zip`. A `trap`
+   guarantees the zips are written even when a step fails.
 
 ## Options
 
@@ -75,10 +82,11 @@ bash scripts/kaggle_run.sh [--smoke] [--model qwen25_3b] [--from N] [--to M]
 The Kaggle **Output** panel (right-hand sidebar) exposes everything written under
 `/kaggle/working`:
 
-* `results.zip` — splits, raw signals, metrics, figures, tables, manifests, logs
-* `paper_assets.zip` — formulas, diagrams, figures, tables, values, and a
-  `README_UPLOAD.txt` explaining how to place the folder next to `paper/main.tex`
-  on Overleaf
+* `results.zip` (`results_smoke.zip` for a smoke run) — splits, raw signals, metrics,
+  figures, tables, manifests, logs
+* `paper_assets.zip` — one self-contained Overleaf bundle: `main.tex`,
+  `references.bib`, `formulas.tex`, `values.tex`, `figures/`, `diagrams/`, `tables/`
+  and a `README_UPLOAD.txt`. Upload the folder (or the zip) and compile `main.tex`.
 
 ## Runtime expectations
 
