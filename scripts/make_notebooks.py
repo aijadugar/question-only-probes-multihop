@@ -24,6 +24,14 @@ if SRC.exists() and str(SRC) not in sys.path:
 GITHUB_USER = "aijadugar"
 REPO_NAME = "question-only-probes-multihop"
 
+# Papermill overrides the values in this cell with `-p NAME VALUE`. It must run
+# before every cell that uses SMOKE / MODEL, hence it is the first cell.
+PARAMETERS_CELL = '''\
+# --- papermill parameters (overridden by kaggle_run.sh with -p NAME VALUE) -------
+SMOKE = False   # -p SMOKE True  -> 20 questions/dataset, N=3 samples, results_smoke/
+MODEL = ""      # -p MODEL <registry key or HF id>  (empty = configs/default.yaml)
+'''
+
 SETUP_CELL = f'''\
 # --- Kaggle setup (identical in every notebook) ---------------------------------
 import os
@@ -33,7 +41,8 @@ import sys
 GITHUB_USER = "{GITHUB_USER}"
 REPO = "{REPO_NAME}"
 REPO_DIR = f"/kaggle/working/{{REPO}}"
-RESULTS_DIR = "/kaggle/working/results"
+# A smoke run gets its own results root so it can never mix with a full run.
+RESULTS_DIR = "/kaggle/working/results_smoke" if SMOKE else "/kaggle/working/results"
 
 if not os.path.isdir(REPO_DIR):
     subprocess.run(["git", "clone", f"https://github.com/{{GITHUB_USER}}/{{REPO}}.git", REPO_DIR], check=True)
@@ -88,7 +97,7 @@ NOTEBOOKS = [
                 "code",
                 "from qprobe.models import load_model_registry, select_devices\n"
                 "from qprobe.pipeline import build_context, ensure_model\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "ensure_model(ctx)\n"
                 "print('model:', ctx.model_id)\n"
                 "print('devices:', select_devices(ctx.config.device, ctx.config.fallback_device))\n"
@@ -109,7 +118,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'prepare'))",
             ),
             (
@@ -128,7 +137,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'generate'))",
             ),
             (
@@ -147,7 +156,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'sample'))",
             ),
             (
@@ -166,7 +175,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'verbalized'))",
             ),
         ],
@@ -180,7 +189,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'probes'))",
             ),
             (
@@ -199,7 +208,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'evaluate'))",
             ),
             (
@@ -218,7 +227,7 @@ NOTEBOOKS = [
             (
                 "code",
                 "from qprobe.pipeline import build_context, run_stage\n\n"
-                "ctx = build_context(results_dir=RESULTS_DIR)\n"
+                "ctx = build_context(results_dir=RESULTS_DIR, smoke=SMOKE, model=MODEL or None)\n"
                 "print(run_stage(ctx, 'figures'))\n"
                 "print(run_stage(ctx, 'paper'))",
             ),
@@ -238,7 +247,9 @@ def build_notebook(spec) -> "Any":
     import nbformat as nbf
 
     notebook = nbf.v4.new_notebook()
-    cells = []
+    # Every notebook starts with the papermill parameters cell, tagged so
+    # `papermill -p SMOKE True` / `-p MODEL <id>` can override it.
+    cells = [nbf.v4.new_code_cell(PARAMETERS_CELL, metadata={"tags": ["parameters"]})]
     for index, (kind, source) in enumerate(spec["cells"]):
         if index == 0:
             source = str(source)
