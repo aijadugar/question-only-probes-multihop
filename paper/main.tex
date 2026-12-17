@@ -1,0 +1,48 @@
+% Minimal paper skeleton -- generated layout, no typed results.
+% Upload paper_assets/ next to this file on Overleaf.
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\graphicspath{{./paper_assets/figures/}{./paper_assets/diagrams/}}
+
+\input{./paper_assets/formulas}
+\input{./paper_assets/values}
+
+\title{Does Reading the Question Transfer? Pre-Generation Probes for
+Hallucination Detection on Multi-Hop QA}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+% Cite \Val... macros from values.tex for every number; never type a result.
+Prior work probes post-generation hidden states \cite{kossen2024semantic,azaria2023internal,orgad2024llms}
+and uses sampling-based uncertainty \cite{kuhn2023semantic,farquhar2024detecting,manakul2023selfcheckgpt} or
+self-reported confidence \cite{tian2023just,kadavath2022language}.
+We ask whether a probe read \emph{before} any answer token exists transfers across
+multi-hop datasets \cite{yang2018hotpotqa,ho2020constructing,trivedi2022musique}.
+
+\section{Method}
+\input{./paper_assets/tables/accuracy}
+
+\section{Results}
+\begin{figure}[!ht]
+  \centering
+  \includegraphics[width=\linewidth]{auroc_bars.pdf}
+  \caption{AUROC per detector and test set.}
+\end{figure}
+
+\input{./paper_assets/tables/auroc}
+\input{./paper_assets/tables/transfer_gap}
+\input{./paper_assets/tables/cost}
+
+\section{Conclusion}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
