@@ -23,6 +23,7 @@ from .pipeline import (
     SMOKE_PER_DATASET,
     STAGES,
     RunContext,
+    RunMetaMismatch,
     build_context,
     project_full_runtime,
     review_rows,
@@ -170,15 +171,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("\nNothing to do: pass --stage, --all, or --smoke.")
         return 2
 
-    ctx = build_context(
-        config_path=args.config,
-        results_dir=args.results_dir,
-        datasets=args.datasets,
-        model=args.model,
-        smoke=args.smoke,
-        dry_run=args.dry_run,
-        resume=args.resume,
-    )
+    try:
+        ctx = build_context(
+            config_path=args.config,
+            results_dir=args.results_dir,
+            datasets=args.datasets,
+            model=args.model,
+            smoke=args.smoke,
+            dry_run=args.dry_run,
+            resume=args.resume,
+        )
+    except RunMetaMismatch as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     ctx.note(
         f"qprobe {'smoke' if ctx.smoke else 'run'} | model={ctx.model_id} | "
         f"datasets={list(ctx.datasets)} | results={ctx.results_dir} | "
