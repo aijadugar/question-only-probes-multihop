@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
 
 import pytest
 
 from qprobe import diagrams, formulas, values
-from qprobe.paper import DEMO_WATERMARK, build_assets, write_demo_results
+from qprobe.paper import (
+    DEMO_WATERMARK,
+    MAIN_TEX_TEMPLATE,
+    build_assets,
+    write_demo_results,
+)
 
 
 def test_demo_build_generates_every_asset(tmp_path):
@@ -27,8 +37,87 @@ def test_demo_build_generates_every_asset(tmp_path):
     assert list((assets / "figures").glob("*.png"))
     assert list((assets / "figures").glob("*.pdf"))
     assert (repo / "paper_assets_demo.zip").exists()
-    assert (repo / "paper_demo" / "main.tex").exists()
+    assert (assets / "main.tex").exists()
     assert outputs["compile"]["status"] == "skipped"
+
+
+def test_bundle_is_one_self_contained_folder(tmp_path):
+    """main.tex + references.bib + formulas/values + tables/figures/diagrams."""
+    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "references.bib").write_text(
+        "@article{ref, title={T}, year={2024}}\n", encoding="utf-8"
+    )
+    (tmp_path / "docs").mkdir()
+    outputs = build_assets(demo=True, repo_root=tmp_path, bundle=True, compile_paper=False)
+    bundle = tmp_path / "paper_assets_demo"
+
+    for name in ("main.tex", "references.bib", "formulas.tex", "values.tex"):
+        assert (bundle / name).exists(), name
+    assert (bundle / "tables" / "auroc.tex").exists()
+    assert list((bundle / "figures").glob("*.pdf"))
+    assert list((bundle / "diagrams").glob("*.pdf"))
+
+    text = (bundle / "main.tex").read_text(encoding="utf-8")
+    assert r"\input{values}" in text
+    assert r"\graphicspath{{figures/}{diagrams/}}" in text
+    # formulas live in Method, after the section heading
+    assert text.index(r"\input{formulas}") > text.index(r"\section{Method}")
+    assert r"\input{tables/auroc}" in text
+    # every path is relative to the bundle root
+    assert "paper_assets" not in text
+    assert outputs["main_tex"] == str(bundle / "main.tex")
+
+    with zipfile.ZipFile(tmp_path / "paper_assets_demo.zip") as archive:
+        names = set(archive.namelist())
+    assert "paper_assets_demo/main.tex" in names
+    assert "paper_assets_demo/references.bib" in names
+    assert "paper_assets_demo/tables/auroc.tex" in names
+    assert "paper_assets_demo/formulas.tex" in names
+
+
+def test_every_input_and_graphics_target_exists_in_the_bundle(tmp_path):
+    """The bundle is self-contained: no \\input or \\includegraphics dangles."""
+    (tmp_path / "docs").mkdir()
+    build_assets(demo=True, repo_root=tmp_path, bundle=False, compile_paper=False)
+    bundle = tmp_path / "paper_assets_demo"
+    text = (bundle / "main.tex").read_text(encoding="utf-8")
+
+    for ref in re.findall(r"\\input\{([^}]+)\}", text):
+        assert (bundle / f"{ref}.tex").exists(), ref
+    for name in re.findall(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}", text):
+        assert (bundle / "figures" / name).exists(), name
+    assert r"\bibliography{references}" in text
+    assert (bundle / "references.bib").exists()
+
+
+def test_committed_paper_skeleton_matches_the_generated_template(repo_root):
+    """paper/main.tex must stay identical to the bundle template."""
+    committed = (repo_root / "paper" / "main.tex").read_text(encoding="utf-8")
+    assert committed == MAIN_TEX_TEMPLATE
+
+
+def test_diagrams_are_byte_identical_across_processes(tmp_path):
+    """Deterministic across interpreters too: no wall-clock metadata may leak."""
+    repo_root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]);"
+        "from qprobe import diagrams; diagrams.write_diagrams(sys.argv[2])"
+    )
+    outputs = []
+    for run in ("a", "b"):
+        target = tmp_path / run
+        subprocess.run(
+            [sys.executable, "-c", code, str(repo_root / "src"), str(target)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        outputs.append(target)
+    for name in ("pipeline", "tokenpos", "experiment"):
+        for suffix in (".svg", ".pdf", ".png"):
+            left = (outputs[0] / "diagrams" / f"{name}{suffix}").read_bytes()
+            right = (outputs[1] / "diagrams" / f"{name}{suffix}").read_bytes()
+            assert left == right, f"{name}{suffix} differs across processes"
 
 
 def test_demo_is_loudly_labelled(tmp_path):
