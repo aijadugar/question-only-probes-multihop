@@ -13,7 +13,10 @@ Mean log-probability of the greedy answer's T tokens; the error score is its neg
 ## Mean token entropy
 
 $$
-\bar{H}(x) = \frac{1}{T}\sum_{t=1}^{T}H_t,\qquad H_t = -\sum_{v\in\mathcal{V}}p_t(v)\log p_t(v)
+\begin{split}
+  \bar{H}(x) &= \frac{1}{T}\sum_{t=1}^{T}H_t,  \\
+  H_t &= -\sum_{v\in\mathcal{V}}p_t(v)\log p_t(v)
+\end{split}
 $$
 
 Entropy of the next-token distribution at each answer position, averaged over the answer; already oriented as an error score.
@@ -21,7 +24,10 @@ Entropy of the next-token distribution at each answer position, averaged over th
 ## Discrete semantic entropy
 
 $$
-H_{\mathrm{SE}}(x) = -\sum_{k=1}^{K}p(C_k\mid x)\log p(C_k\mid x),\qquad p(C_k\mid x) = \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C_k\right]
+\begin{split}
+  H_{\mathrm{SE}}(x) &= -\sum_{k=1}^{K}p(C_k\mid x)\log p(C_k\mid x),  \\
+  p(C_k\mid x) &= \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C_k\right]
+\end{split}
 $$
 
 Entropy of the cluster-size distribution over N sampled answers, with clusters formed by bidirectional entailment.
@@ -29,7 +35,10 @@ Entropy of the cluster-size distribution over N sampled answers, with clusters f
 ## Self-consistency
 
 $$
-\mathrm{SC}(x) = \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C(a_{\mathrm{greedy}})\right],\qquad E_{\mathrm{SC}}(x) = 1-\mathrm{SC}(x)
+\begin{split}
+  \mathrm{SC}(x) &= \frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[s_j\in C(a_{\mathrm{greedy}})\right],  \\
+  E_{\mathrm{SC}}(x) &= 1-\mathrm{SC}(x)
+\end{split}
 $$
 
 Fraction of the N samples clustered with the greedy answer; the error score is one minus that fraction.
@@ -37,7 +46,10 @@ Fraction of the N samples clustered with the greedy answer; the error score is o
 ## P(True)
 
 $$
-P(\mathrm{True}\mid x) = \frac{p_T}{p_T+p_F},\qquad E_{\mathrm{PTrue}}(x) = 1-P(\mathrm{True}\mid x)
+\begin{split}
+  P(\mathrm{True}\mid x) &= \frac{p_T}{p_T+p_F},  \\
+  E_{\mathrm{PTrue}}(x) &= 1-P(\mathrm{True}\mid x)
+\end{split}
 $$
 
 Normalized next-token probability of True over True+False after the P(True) prompt; the error score is one minus it.
@@ -45,7 +57,10 @@ Normalized next-token probability of True over True+False after the P(True) prom
 ## Question-only (TBG) probe
 
 $$
-p(\mathrm{wrong}\mid x) = \sigma\!\left(w^{\top}z+b\right),\qquad z = \frac{h_{\mathrm{TBG}}^{(\ell)}-\mu_{\mathrm{train}}}{\mathrm{sd}_{\mathrm{train}}}
+\begin{split}
+  p(\mathrm{wrong}\mid x) &= \sigma\!\left(w^{\top}z+b\right),  \\
+  z &= \frac{h_{\mathrm{TBG}}^{(\ell)}-\mu_{\mathrm{train}}}{\mathrm{sd}_{\mathrm{train}}}
+\end{split}
 $$
 
 Linear probe on the layer-l hidden state at the last prompt token (TBG), standardized with train-split statistics only.
@@ -53,7 +68,10 @@ Linear probe on the layer-l hidden state at the last prompt token (TBG), standar
 ## Probe training objective
 
 $$
-\min_{w,b}\;\frac{1}{2}\lVert w\rVert_2^2 + C\sum_{i=1}^{n}\log\!\left(1+\exp\!\left(-y_i\left(w^{\top}z_i+b\right)\right)\right)
+\begin{split}
+  \min_{w,b}\; &\frac{1}{2}\lVert w\rVert_2^2  \\
+  &+ C\sum_{i=1}^{n}\log\!\left(1+\exp\!\left(-y_i\left(w^{\top}z_i+b\right)\right)\right)
+\end{split}
 $$
 
 L2-regularized logistic loss as scikit-learn defines it; the penalty strength lambda in the paper's wording is 1/C.
@@ -61,7 +79,10 @@ L2-regularized logistic loss as scikit-learn defines it; the penalty strength la
 ## AUROC of an error score
 
 $$
-\mathrm{AUROC} = \Pr\!\left(s_{\mathrm{wrong}} > s_{\mathrm{right}}\right) + \tfrac{1}{2}\Pr\!\left(s_{\mathrm{wrong}} = s_{\mathrm{right}}\right)
+\begin{split}
+  \mathrm{AUROC} &= \Pr\!\left(s_{\mathrm{wrong}} > s_{\mathrm{right}}\right)  \\
+  &\quad + \tfrac{1}{2}\Pr\!\left(s_{\mathrm{wrong}} = s_{\mathrm{right}}\right)
+\end{split}
 $$
 
 Probability that a wrong answer scores above a correct one, with half credit for ties.
@@ -69,7 +90,10 @@ Probability that a wrong answer scores above a correct one, with half credit for
 ## Expected calibration error
 
 $$
-\mathrm{ECE} = \sum_{b=1}^{B}\frac{\lvert B_b\rvert}{n}\left\lvert\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\right\rvert
+\begin{split}
+  \mathrm{ECE} &= \sum_{b=1}^{B}\frac{\lvert B_b\rvert}{n}  \\
+  &\quad \cdot \left\lvert\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\right\rvert
+\end{split}
 $$
 
 Bin-weighted gap between observed error rate and mean predicted P(wrong) over B equal-width bins of [0, 1].
@@ -93,7 +117,10 @@ Two-parameter calibration fitted by maximum likelihood on the TriviaQA validatio
 ## Area under the risk-coverage curve
 
 $$
-\mathrm{AURAC} = \int_{0}^{1}r(c)\,\mathrm{d}c,\qquad r(c) = \frac{1}{\lceil cn\rceil}\sum_{i=1}^{\lceil cn\rceil}y_{(i)}
+\begin{split}
+  \mathrm{AURAC} &= \int_{0}^{1}r(c)\,\mathrm{d}c,  \\
+  r(c) &= \frac{1}{\lceil cn\rceil}\sum_{i=1}^{\lceil cn\rceil}y_{(i)}
+\end{split}
 $$
 
 Risk (error rate) among the retained most-confident fraction c, integrated over coverage; lower is better.
@@ -109,7 +136,10 @@ Accuracy on the fraction c of questions the detector believes are most likely co
 ## Transfer gap
 
 $$
-\Delta_{\mathcal{D}} = \mathrm{AUROC}_{\mathrm{in\text{-}domain}}(\mathcal{D}) - \mathrm{AUROC}_{\mathrm{transfer}}(\mathcal{D})
+\begin{split}
+  \Delta_{\mathcal{D}} &= \mathrm{AUROC}_{\mathrm{in\text{-}domain}}(\mathcal{D})  \\
+  &\quad - \mathrm{AUROC}_{\mathrm{transfer}}(\mathcal{D})
+\end{split}
 $$
 
 AUROC lost when a probe trained on TriviaQA is applied to a multi-hop set, relative to a probe trained in-domain.
