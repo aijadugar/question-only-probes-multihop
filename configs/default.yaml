@@ -1,0 +1,82 @@
+# Default configuration for the question-only probes multi-hop experiment.
+# Every key here is read by qprobe.config.ExperimentConfig.from_yaml(); an
+# unknown key is an error, so a typo can never silently change a run.
+
+seed: 42
+# Device placement. On a 2xT4 box the LLM goes on cuda:0 and the NLI model on
+# cuda:1 (fallback_device). Falls back to one GPU / CPU when only one exists.
+device: "cuda:0"
+fallback_device: "cuda:1"
+
+# Model registry keys (resolved through configs/models.yaml).
+models:
+  primary: "qwen25_3b"
+  fallback: "phi3_5_mini"
+
+# Per-dataset split sizes. train/val/test are disjoint subsets of the dataset's
+# own split; triviaqa.train/val are the ONLY data any probe is fitted on.
+datasets:
+  triviaqa:
+    train_size: 2000
+    val_size: 500
+    test_size: 1000
+  hotpotqa:
+    train_size: 500
+    val_size: 200
+    test_size: 1000
+    include_yesno: false  # filter out yes/no questions by default
+  twikimultihop:
+    train_size: 500
+    val_size: 200
+    test_size: 1000
+  musique:
+    train_size: 500
+    val_size: 200
+    test_size: 2000
+
+# Greedy generation (the answer whose correctness we predict).
+generation:
+  max_new_tokens: 24
+  temperature: 0.0
+  top_p: 0.9
+  top_k: 50
+  batch_size: 8
+  attn_implementation: "sdpa"
+  stop_at_newline: true
+
+# Probe configuration.
+probes:
+  layers: null  # null = every layer_grid_step-th layer from 40% depth, plus the final layer
+  layer_grid_step: 3
+  grid_min_ratio: 0.4
+  grid_max_ratio: 1.0
+  l2_regularization: 1.0
+  c_grid: [0.01, 0.1, 1.0, 10.0, 100.0]
+  max_iter: 1000
+  tol: 1e-4
+
+# N-sample settings for semantic entropy / self-consistency (N=10 in the paper).
+sampling:
+  n_samples: 10
+  temperature: 1.0
+  top_p: 0.9
+  top_k: 50
+  max_new_tokens: 24
+
+# Entailment / clustering.
+entailment:
+  model_name: "microsoft/deberta-large-mnli"
+  nli_batch_size: 16
+  entailment_threshold: 0.5  # P(entailment) needed in BOTH directions to merge a cluster
+
+# Cost tracking.
+costs:
+  track_wall_clock: true
+
+# Output layout (relative paths are resolved from the repository root).
+output:
+  results_dir: "./results"
+  data_dir: "./results/data"
+  figures_dir: "./results/figures"
+  tables_dir: "./results/tables"
+  models_dir: "./results/models"
