@@ -32,6 +32,63 @@ DEMO_DIR_NAME = "results_demo"
 DEMO_ASSETS_NAME = "paper_assets_demo"
 DEMO_WATERMARK = "SYNTHETIC DEMO, NOT RESULTS"
 
+# The paper skeleton. It lives *inside* the bundle (and is committed as
+# paper/main.tex) and every path below is relative to the bundle root, so the
+# folder can be uploaded to Overleaf (or compiled locally) as-is.
+# `values` stays in the preamble (the title/macros are used early); `formulas`
+# is moved into Method, where the equations belong.
+MAIN_TEX_TEMPLATE = r"""% Self-contained paper bundle -- generated layout, no typed results.
+% Upload this folder (or <bundle>.zip) to Overleaf and compile main.tex:
+%   main.tex  references.bib  formulas.tex  values.tex
+%   figures/  diagrams/  tables/
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\graphicspath{{figures/}{diagrams/}}
+
+\input{values}
+
+\title{Does Reading the Question Transfer? Pre-Generation Probes for
+Hallucination Detection on Multi-Hop QA}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+% Cite \Val... macros from values.tex for every number; never type a result.
+Prior work probes post-generation hidden states \cite{kossen2024semantic,azaria2023internal,orgad2024llms}
+and uses sampling-based uncertainty \cite{kuhn2023semantic,farquhar2024detecting,manakul2023selfcheckgpt} or
+self-reported confidence \cite{tian2023just,kadavath2022language}.
+We ask whether a probe read \emph{before} any answer token exists transfers across
+multi-hop datasets \cite{yang2018hotpotqa,ho2020constructing,trivedi2022musique}.
+
+\section{Method}
+\input{formulas}
+\input{tables/accuracy}
+
+\section{Results}
+\begin{figure}[!ht]
+  \centering
+  \includegraphics[width=\linewidth]{auroc_bars.pdf}
+  \caption{AUROC per detector and test set.}
+\end{figure}
+
+\input{tables/auroc}
+\input{tables/transfer_gap}
+\input{tables/cost}
+
+\section{Conclusion}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
+"""
+
 METHODS: Tuple[str, ...] = (
     "tbg_probe",
     "slt_probe",
@@ -341,61 +398,27 @@ def _copy_figures(source: Path, target: Path) -> None:
             shutil.copyfile(path, target / path.name)
 
 
-def _write_main_tex(paper_dir: Path, *, demo: bool) -> Path:
-    paper_dir.mkdir(parents=True, exist_ok=True)
-    main = paper_dir / "main.tex"
-    asset_root = "paper_assets_demo" if demo else "paper_assets"
-    text = rf"""% Minimal paper skeleton -- generated layout, no typed results.
-% Upload {asset_root}/ next to this file on Overleaf.
-\documentclass[11pt]{{article}}
-\usepackage{{amsmath,amssymb}}
-\usepackage{{graphicx}}
-\usepackage{{booktabs}}
-\usepackage{{hyperref}}
-\graphicspath{{{{./{asset_root}/figures/}}{{./{asset_root}/diagrams/}}}}
-
-\input{{./{asset_root}/formulas}}
-\input{{./{asset_root}/values}}
-
-\title{{Does Reading the Question Transfer? Pre-Generation Probes for
-Hallucination Detection on Multi-Hop QA}}
-\author{{}}
-\date{{}}
-
-\begin{{document}}
-\maketitle
-
-\section{{Introduction}}
-% Cite \Val... macros from values.tex for every number; never type a result.
-Prior work probes post-generation hidden states \cite{{kossen2024semantic,azaria2023internal,orgad2024llms}}
-and uses sampling-based uncertainty \cite{{kuhn2023semantic,farquhar2024detecting,manakul2023selfcheckgpt}} or
-self-reported confidence \cite{{tian2023just,kadavath2022language}}.
-We ask whether a probe read \emph{{before}} any answer token exists transfers across
-multi-hop datasets \cite{{yang2018hotpotqa,ho2020constructing,trivedi2022musique}}.
-
-\section{{Method}}
-\input{{./{asset_root}/tables/accuracy}}
-
-\section{{Results}}
-\begin{{figure}}[!ht]
-  \centering
-  \includegraphics[width=\linewidth]{{auroc_bars.pdf}}
-  \caption{{AUROC per detector and test set.}}
-\end{{figure}}
-
-\input{{./{asset_root}/tables/auroc}}
-\input{{./{asset_root}/tables/transfer_gap}}
-\input{{./{asset_root}/tables/cost}}
-
-\section{{Conclusion}}
-
-\bibliographystyle{{plain}}
-\bibliography{{references}}
-
-\end{{document}}
-"""
-    main.write_text(text, encoding="utf-8", newline="\n")
+def _write_main_tex(bundle_dir: Path) -> Path:
+    """Write ``main.tex`` at the root of the self-contained bundle."""
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    main = bundle_dir / "main.tex"
+    main.write_text(MAIN_TEX_TEMPLATE, encoding="utf-8", newline="\n")
     return main
+
+
+def _write_references_bib(bundle_dir: Path, repo_root: Path) -> Path:
+    """Copy ``paper/references.bib`` into the bundle (placeholder if absent)."""
+    target = bundle_dir / "references.bib"
+    source = Path(repo_root) / "paper" / "references.bib"
+    if source.exists():
+        target.write_bytes(source.read_bytes())
+    else:
+        target.write_text(
+            "% Placeholder references.bib (the real one is paper/references.bib).\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+    return target
 
 
 def _write_bundle_readme(out_dir: Path, *, demo: bool) -> Path:
@@ -404,13 +427,16 @@ def _write_bundle_readme(out_dir: Path, *, demo: bool) -> Path:
     readme.write_text(
         f"{label}\n"
         "====================\n\n"
-        "How to use these assets on Overleaf:\n"
-        "  1. Upload this whole folder as 'paper_assets/' (real) or\n"
-        "     'paper_assets_demo/' (demo) next to paper/main.tex.\n"
-        "  2. \\input{paper_assets/formulas} and \\input{paper_assets/values}.\n"
-        "  3. \\input the files under paper_assets/tables/ for every table.\n"
-        "  4. Figures live in paper_assets/figures (PNG + PDF) and\n"
-        "     diagrams in paper_assets/diagrams (SVG + PDF + PNG).\n\n"
+        "This folder is a single, self-contained Overleaf bundle:\n"
+        "  main.tex  references.bib  formulas.tex  values.tex\n"
+        "  figures/  diagrams/  tables/\n\n"
+        "How to use it:\n"
+        f"  1. Upload this whole folder (or upload {out_dir.name}.zip and let\n"
+        "     Overleaf unpack it); compile main.tex from the folder root.\n"
+        "     Every \\input and \\includegraphics path is relative to it.\n"
+        "  2. formulas.tex is \\input from the Method section, values.tex from\n"
+        "     the preamble. Tables are under tables/, figures under figures/ and\n"
+        "     diagrams under diagrams/ (folders on \\graphicspath).\n\n"
         "Every macro in values.tex and every table cell was generated by\n"
         "`python scripts/make_paper_assets.py`; do not edit them by hand.\n",
         encoding="utf-8",
@@ -433,30 +459,50 @@ def _zip_dir(source: Path, target: Path) -> Path:
     return target
 
 
-def _compile_if_available(paper_dir: Path) -> Dict[str, Any]:
-    """Try to compile main.tex; report ``skipped`` when no LaTeX is installed."""
+def _compile_if_available(bundle_dir: Path) -> Dict[str, Any]:
+    """Compile ``main.tex`` with latexmk in the bundle; ``skipped`` without it.
+
+    Demo and real modes use the same layout, so the same command proves either
+    bundle. Output goes to a temporary ``-outdir`` so compiling never litters
+    the bundle that is uploaded to Overleaf.
+    """
     import shutil as _shutil
     import subprocess
+    import tempfile
 
-    engine = _shutil.which("latexmk") or _shutil.which("pdflatex")
+    engine = _shutil.which("latexmk")
     if engine is None:
-        return {"status": "skipped", "reason": "no latexmk/pdflatex on PATH"}
-    command = (
-        [engine, "-pdf", "-interaction=nonstopmode", "main.tex"]
-        if engine.endswith("latexmk")
-        else [engine, "-interaction=nonstopmode", "main.tex"]
-    )
+        return {"status": "skipped", "reason": "latexmk not found on PATH"}
+    outdir = tempfile.mkdtemp(prefix="qprobe_latex_")
     try:
         result = subprocess.run(
-            command, cwd=paper_dir, capture_output=True, text=True, timeout=180
+            [
+                engine,
+                "-pdf",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                f"-outdir={outdir}",
+                "main.tex",
+            ],
+            cwd=Path(bundle_dir),
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
     except Exception as exc:  # pragma: no cover - environment dependent
+        _shutil.rmtree(outdir, ignore_errors=True)
         return {"status": "skipped", "reason": f"{type(exc).__name__}: {exc}"}
-    return {
-        "status": "ok" if result.returncode == 0 else "failed",
+    produced_pdf = (Path(outdir) / "main.pdf").exists()
+    payload: Dict[str, Any] = {
+        "status": "ok" if result.returncode == 0 and produced_pdf else "failed",
         "returncode": result.returncode,
         "engine": engine,
     }
+    if payload["status"] != "ok":
+        log = (result.stdout or "") + (result.stderr or "")
+        payload["log_tail"] = "\n".join(log.splitlines()[-25:])
+    _shutil.rmtree(outdir, ignore_errors=True)
+    return payload
 
 
 # --------------------------------------------------------------------------- #
@@ -732,17 +778,17 @@ def build_assets(
     )
     outputs.add("values", {key: str(value) for key, value in values_paths.items()})
 
-    # 6. bundle + skeleton + optional compile
-    _write_bundle_readme(assets, demo=demo)
-    zip_path = assets.parent / f"{assets.name}.zip"
-    if bundle:
-        outputs.add("zip", str(_zip_dir(assets, zip_path)))
-
-    paper_dir = root / ("paper_demo" if demo else "paper")
-    main_tex = _write_main_tex(paper_dir, demo=demo)
+    # 6. ONE self-contained bundle: main.tex + references.bib + formulas.tex +
+    #    values.tex + figures/ + diagrams/ + tables/, all relative to its root.
+    _write_references_bib(assets, root)
+    main_tex = _write_main_tex(assets)
     outputs.add("main_tex", str(main_tex))
+    _write_bundle_readme(assets, demo=demo)
+    if bundle:
+        outputs.add("zip", str(_zip_dir(assets, assets.parent / f"{assets.name}.zip")))
+
     if compile_paper:
-        outputs.add("compile", _compile_if_available(paper_dir))
+        outputs.add("compile", _compile_if_available(assets))
     else:
         outputs.add("compile", {"status": "skipped", "reason": "compile disabled (--no-compile)"})
 
