@@ -21,6 +21,11 @@ Results layout (all paths under ``cfg.output.results_dir``)::
     metrics/<dataset>.json                    per-method metrics
     costs.json, platt.json
     manifests/<stage>.json
+    run_meta.json                             mode / n_samples / model (resume guard)
+
+``run_meta.json`` pins the run that produced a results directory. Resuming a
+directory with a different mode (smoke vs full), sample count or model raises
+:class:`RunMetaMismatch` instead of silently mixing two experiments.
 """
 
 from __future__ import annotations
@@ -86,6 +91,11 @@ DATASETS = ("triviaqa", "hotpotqa", "twikimultihop", "musique")
 SPLITS = ("train", "val", "test")
 SMOKE_PER_DATASET = 20
 SMOKE_N_SAMPLES = 3
+RUN_META_FILENAME = "run_meta.json"
+
+
+class RunMetaMismatch(RuntimeError):
+    """A results directory belongs to a different run than the one requested."""
 
 METHOD_LABELS = {
     "tbg_probe": "TBG probe (question-only)",
@@ -165,6 +175,69 @@ class RunContext:
         self.log.append(message)
 
 
+def default_results_dir(cfg: ExperimentConfig, *, smoke: bool) -> Path:
+    """``results/`` for a full run, ``results_smoke/`` for a smoke run.
+
+    A smoke run must never write into (or resume from) the full-run tree, so the
+    two live in sibling roots even when no ``--results-dir`` is given.
+    """
+    configured = Path(cfg.output.results_dir)
+    if smoke:
+        return REPO_ROOT / f"{configured.name}_smoke"
+    return REPO_ROOT / configured
+
+
+def run_meta_for(ctx: RunContext) -> Dict[str, Any]:
+    """The identity of a run: mode, sample count and model."""
+    return {
+        "mode": "smoke" if ctx.smoke else "full",
+        "n_samples": SMOKE_N_SAMPLES if ctx.smoke else int(ctx.config.sampling.n_samples),
+        "model": ctx.model_id,
+    }
+
+
+def ensure_run_meta(ctx: RunContext) -> Dict[str, Any]:
+    """Write ``run_meta.json`` or refuse to resume a mismatched directory.
+
+    A results directory is owned by exactly one (mode, n_samples, model) triple.
+    Resuming across a mismatch would silently mix a smoke tree with a full run,
+    or two different models, so it raises instead.
+    """
+    meta = run_meta_for(ctx)
+    path = ctx.path(RUN_META_FILENAME)
+    if not path.exists():
+        atomic_write_json(path, meta)
+        return meta
+
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+
+    diffs = {
+        key: (existing.get(key), value)
+        for key, value in meta.items()
+        if existing.get(key) != value
+    }
+    if not diffs:
+        return existing
+
+    found = ", ".join(
+        f"{key}: directory has {stored!r}, requested {wanted!r}"
+        for key, (stored, wanted) in diffs.items()
+    )
+    if ctx.resume:
+        raise RunMetaMismatch(
+            f"{path} belongs to a different run ({found}). Refusing to resume and "
+            "mix the two. Use a separate --results-dir (e.g. results_smoke/ for "
+            "--smoke) or pass --no-resume to start over in place."
+        )
+    atomic_write_json(path, meta)
+    return meta
+
+
 def build_context(
     *,
     config_path: Path | str | None = None,
@@ -187,7 +260,10 @@ def build_context(
     if unknown:
         raise ValueError(f"Unknown dataset(s) {unknown}; known: {DATASETS}")
 
-    resolved_results = Path(results_dir) if results_dir else REPO_ROOT / cfg.output.results_dir
+    if results_dir is None:
+        resolved_results = default_results_dir(cfg, smoke=smoke)
+    else:
+        resolved_results = Path(results_dir)
     if not resolved_results.is_absolute():
         resolved_results = (REPO_ROOT / resolved_results).resolve()
 
@@ -204,6 +280,7 @@ def build_context(
         nli_device=devices["nli"],
     )
     ctx.ensure_dirs()
+    ensure_run_meta(ctx)
     return ctx
 
 
