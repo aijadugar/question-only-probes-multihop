@@ -56,8 +56,22 @@ def main(argv=None) -> int:
 
     print(json.dumps(outputs, indent=2, default=str))
     compile_status = outputs.get("compile", {})
-    if isinstance(compile_status, dict) and compile_status.get("status") == "skipped":
-        print(f"\nLaTeX compile skipped: {compile_status.get('reason')}")
+    if isinstance(compile_status, dict):
+        status = compile_status.get("status")
+        if status == "skipped":
+            print(f"\nLaTeX compile: SKIPPED ({compile_status.get('reason')})")
+        elif status == "ok":
+            print(f"\nLaTeX compile: OK ({compile_status.get('engine')})")
+        else:
+            print(
+                "\nERROR: LaTeX compile FAILED in the bundle folder:\n"
+                + str(compile_status.get("log_tail", "no log captured")),
+                file=sys.stderr,
+            )
+            print(
+                "\nMode: " + ("SYNTHETIC DEMO -- NOT RESULTS" if args.demo else "REAL RESULTS")
+            )
+            return 1
     print(
         "\nMode: " + ("SYNTHETIC DEMO -- NOT RESULTS" if args.demo else "REAL RESULTS")
     )
