@@ -5,30 +5,57 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qprobe"
 version = "0.1.0"
-description = "Question-only probes for hallucination detection on multi-hop QA"
+description = "Pre-generation (question-only) probes for hallucination detection on multi-hop QA"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=1.24.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Heavy, GPU/plotting deps. Torch/transformers/datasets are NOT hard deps so
+# that `pip install --no-deps -e .` on Kaggle never touches the preinstalled
+# CUDA builds. Install with `pip install -e .[gpu]` locally.
+gpu = [
     "torch>=2.1.0",
     "transformers>=4.41.0",
     "datasets>=2.16.0",
-    "pyyaml>=6.0",
     "scikit-learn>=1.4.0",
     "scipy>=1.11.0",
     "tqdm>=4.66.0",
     "joblib>=1.4.0",
-    "nbformat>=0.9.0",
+    "matplotlib>=3.8.0",
+    "seaborn>=0.13",
+    "pandas>=2.0.0",
+    "pyarrow>=14.0.0",
+]
+dev = [
+    "pytest>=7.4.0",
+    "ruff>=0.1.0",
+    "nbformat>=5.9.0",
+    "papermill>=2.5.0",
+    "jupyter>=1.0.0",
 ]
 
 [project.scripts]
+qprobe = "qprobe.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not integration'"
+markers = [
+    "integration: needs network / real model weights (run with -m integration, deselect otherwise)",
+]
 
 [tool.ruff]
-line-length = 100
+line-length = 110
+src = ["src", "scripts", "tests"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I"]
