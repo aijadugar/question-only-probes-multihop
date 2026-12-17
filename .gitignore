@@ -25,6 +25,10 @@ data/raw/
 # Results (everything is regenerated; keep only the placeholder)
 results/*
 !results/.gitkeep
+# Smoke runs use their own roots so they can never mix with a full run
+results_smoke/
+results_smoke.zip
+executed_smoke/
 results_demo/
 paper_assets_demo/
 paper_assets_demo.zip
