@@ -53,7 +53,7 @@ probes:
   l2_regularization: 1.0
   c_grid: [0.01, 0.1, 1.0, 10.0, 100.0]
   max_iter: 1000
-  tol: 1e-4
+  tol: 1.0e-4  # dotted exponent: YAML 1.1 safe_load would parse `1e-4` as a string
 
 # N-sample settings for semantic entropy / self-consistency (N=10 in the paper).
 sampling:
