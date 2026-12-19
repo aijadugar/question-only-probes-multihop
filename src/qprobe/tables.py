@@ -151,21 +151,23 @@ def cost_table(
         r"\begin{table}[!ht]",
         r"\centering",
         r"\small",
-        r"\begin{tabular}{llrr}",
+        r"\begin{tabular}{llrrr}",
         r"\toprule",
-        r"Method & Dataset & Forward passes / q & Measured seconds / q \\",
+        r"Method & Dataset & Forward passes / q & Measured seconds / q & GPU peak (MiB) \\",
         r"\midrule",
     ]
     for row in rows:
         passes = row.get("forward_passes_per_question")
         seconds = row.get("seconds_per_question")
+        peak = row.get("gpu_memory_peak_mb")
         passes_text = "--" if passes is None or passes != passes else f"{passes:.2f}"
         seconds_text = "--" if seconds is None or seconds != seconds else f"{seconds:.3f}"
+        peak_text = "--" if peak is None or peak != peak else f"{peak:.0f}"
         lines.append(
             tex_escape(labels.get(row["method"], row["method"]))
             + " & "
             + tex_escape(row["dataset"])
-            + f" & {passes_text} & {seconds_text}"
+            + f" & {passes_text} & {seconds_text} & {peak_text}"
             + r" \\"
         )
     lines += [
@@ -175,7 +177,8 @@ def cost_table(
         rf"\label{{{label}}}",
         r"\par\footnotesize\raggedright Forward passes and seconds are accumulated by "
         r"\texttt{CostTracker} during the run; the TBG probe uses one prompt forward pass "
-        r"and generates no tokens.",
+        r"and generates no tokens. Missing measurements are shown as --, never as 0; "
+        r"GPU peak is the measured peak allocated memory (-- when no GPU was used).",
         r"\end{table}",
     ]
     return "\n".join(lines)
