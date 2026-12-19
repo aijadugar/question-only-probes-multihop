@@ -12,12 +12,27 @@ from pathlib import Path
 import pytest
 
 from qprobe import diagrams, formulas, values
+from qprobe import paper as paper_mod
 from qprobe.paper import (
     DEMO_WATERMARK,
     MAIN_TEX_TEMPLATE,
+    SMOKE_WATERMARK,
     build_assets,
+    results_mode,
     write_demo_results,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _smoke_results(root: Path) -> Path:
+    """A complete results tree whose run_meta.json says mode == smoke."""
+    results = write_demo_results(root / "results_smoke")
+    (results / "run_meta.json").write_text(
+        json.dumps({"mode": "smoke", "n_samples": 3, "model": "test/model"}),
+        encoding="utf-8",
+    )
+    return results
 
 
 def test_demo_build_generates_every_asset(tmp_path):
@@ -130,6 +145,132 @@ def test_demo_is_loudly_labelled(tmp_path):
     assert DEMO_WATERMARK in (tmp_path / "results_demo" / "SYNTHETIC_NOTICE.txt").read_text(
         encoding="utf-8"
     )
+
+
+def test_results_mode_is_read_from_run_meta(tmp_path):
+    results = _smoke_results(tmp_path)
+    assert results_mode(results) == "smoke"
+    (results / "run_meta.json").write_text(json.dumps({"mode": "full"}), encoding="utf-8")
+    assert results_mode(results) == "full"
+    (results / "run_meta.json").unlink()
+    assert results_mode(results) is None
+
+
+def test_smoke_build_uses_smoke_assets_and_labels(tmp_path):
+    (tmp_path / "docs").mkdir()
+    results = _smoke_results(tmp_path)
+    outputs = build_assets(
+        results_dir=results, repo_root=tmp_path, bundle=True, compile_paper=False
+    )
+    assets = tmp_path / "paper_assets_smoke"
+    assert outputs["mode"] == "smoke"
+    assert outputs["watermark"] == SMOKE_WATERMARK == "SMOKE RUN, NOT RESULTS"
+    assert not (tmp_path / "paper_assets").exists()
+    assert (tmp_path / "paper_assets_smoke.zip").exists()
+
+    tex = (assets / "values.tex").read_text(encoding="utf-8")
+    assert r"\providecommand{\SmokeMode}{1}" in tex
+    assert r"\providecommand{\DemoMode}{0}" in tex
+    assert "SMOKE RUN" in (assets / "tables" / "auroc.tex").read_text(encoding="utf-8")
+    assert "SMOKE RUN" in (assets / "formulas.tex").read_text(encoding="utf-8")
+    assert SMOKE_WATERMARK in (assets / "README_UPLOAD.txt").read_text(encoding="utf-8")
+    assert (assets / "main.tex").exists()
+
+
+def test_smoke_figures_receive_the_smoke_watermark(tmp_path, monkeypatch):
+    (tmp_path / "docs").mkdir()
+    results = _smoke_results(tmp_path)
+    seen: list = []
+    original = paper_mod.plots.plot_auroc_bars
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("watermark"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(paper_mod.plots, "plot_auroc_bars", spy)
+    build_assets(demo=False, results_dir=results, repo_root=tmp_path, bundle=False,
+                 compile_paper=False)
+    assert seen, "the smoke build must render figures"
+    assert all(mark == SMOKE_WATERMARK for mark in seen)
+
+
+def test_smoke_build_never_touches_readme(tmp_path):
+    (tmp_path / "docs").mkdir()
+    readme = tmp_path / "README.md"
+    readme.write_text("# untouched\n", encoding="utf-8")
+    results = _smoke_results(tmp_path)
+    outputs = build_assets(
+        demo=False, results_dir=results, repo_root=tmp_path, bundle=False, compile_paper=False
+    )
+    assert outputs["mode"] == "smoke"
+    assert readme.read_text(encoding="utf-8") == "# untouched\n"
+    assert "readme" not in outputs["values"]
+
+
+def test_full_build_updates_readme_and_clears_smoke_mode(tmp_path):
+    (tmp_path / "docs").mkdir()
+    readme = tmp_path / "README.md"
+    readme.write_text("# readme\n", encoding="utf-8")
+    results = write_demo_results(tmp_path / "results")
+    (results / "run_meta.json").write_text(
+        json.dumps({"mode": "full", "n_samples": 10, "model": "test/model"}),
+        encoding="utf-8",
+    )
+    outputs = build_assets(
+        demo=False, results_dir=results, repo_root=tmp_path, bundle=False, compile_paper=False
+    )
+    assert outputs["mode"] == "full"
+    assert outputs["watermark"] is None
+    assert "readme" in outputs["values"]
+    assert values.RESULTS_START in readme.read_text(encoding="utf-8")
+    tex = (tmp_path / "paper_assets" / "values.tex").read_text(encoding="utf-8")
+    assert r"\providecommand{\SmokeMode}{0}" in tex
+    assert r"\providecommand{\DemoMode}{0}" in tex
+
+
+def test_values_tex_sets_smoke_mode_flag():
+    smoke = values.render_values_tex({"good": 0.5}, smoke=True)
+    assert r"\providecommand{\SmokeMode}{1}" in smoke
+    assert r"\providecommand{\DemoMode}{0}" in smoke
+    full = values.render_values_tex({"good": 0.5})
+    assert r"\providecommand{\SmokeMode}{0}" in full
+
+
+def test_make_paper_assets_prints_smoke_mode_from_run_meta(tmp_path):
+    (tmp_path / "docs").mkdir()
+    results = _smoke_results(tmp_path)
+    assets = tmp_path / "assets"
+    script = REPO_ROOT / "scripts" / "make_paper_assets.py"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--results-dir",
+            str(results),
+            "--paper-assets-dir",
+            str(assets),
+            "--docs-dir",
+            str(tmp_path / "docs"),
+            "--no-zip",
+            "--no-compile",
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines[-1] == "Mode: SMOKE RUN -- NOT FINAL RESULTS"
+    assert "REAL RESULTS" not in result.stdout
+    assert r"\providecommand{\SmokeMode}{1}" in (assets / "values.tex").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_gitignore_ignores_smoke_paper_assets():
+    ignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "paper_assets_smoke/" in ignore
+    assert "paper_assets_smoke.zip" in ignore
 
 
 def test_demo_never_touches_the_real_results_or_readme(tmp_path):
