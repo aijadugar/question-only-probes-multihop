@@ -26,6 +26,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
+import types
+import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
@@ -95,6 +98,103 @@ def _require_mapping(section: str, raw: Any) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
+# Typed coercion: the dataclass annotations are authoritative
+# --------------------------------------------------------------------------- #
+
+
+def _coerce_scalar(path: str, value: Any, expected: Any) -> Any:
+    if expected is bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in {"true", "yes", "1"}:
+                return True
+            if lowered in {"false", "no", "0"}:
+                return False
+        raise ConfigError(f"Config {path} must be a bool, got {value!r}")
+
+    if expected is int:
+        if isinstance(value, bool):
+            raise ConfigError(f"Config {path} must be an int, got bool {value!r}")
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            if value.is_integer():
+                return int(value)
+        elif isinstance(value, str):
+            text = value.strip()
+            try:
+                return int(text)
+            except ValueError:
+                try:
+                    number = float(text)
+                except ValueError:
+                    number = None
+                if number is not None and math.isfinite(number) and number.is_integer():
+                    return int(number)
+        raise ConfigError(
+            f"Config {path} must be an int, got {value!r} ({type(value).__name__})"
+        )
+
+    if expected is float:
+        if isinstance(value, bool):
+            raise ConfigError(f"Config {path} must be a float, got bool {value!r}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(
+                f"Config {path} must be a float, got {value!r} ({type(value).__name__})"
+            ) from exc
+        if not math.isfinite(number):
+            raise ConfigError(f"Config {path} must be a finite float, got {value!r}")
+        return number
+
+    if expected is str:
+        if not isinstance(value, str):
+            raise ConfigError(f"Config {path} must be a string, got {value!r}")
+        return value
+
+    raise ConfigError(f"Config {path} has an unsupported field type {expected!r}")
+
+
+def _coerce_value(path: str, value: Any, expected: Any) -> Any:
+    origin = typing.get_origin(expected)
+    args = typing.get_args(expected)
+    if origin in (typing.Union, types.UnionType):
+        if value is None and type(None) in args:
+            return None
+        concrete = [arg for arg in args if arg is not type(None)]
+        if len(concrete) == 1:
+            return _coerce_value(path, value, concrete[0])
+        raise ConfigError(f"Config {path} has an unsupported union type {expected!r}")
+    if origin in (list, tuple):
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"Config {path} must be a list, got {value!r}")
+        element = args[0] if args else Any
+        return [
+            _coerce_value(f"{path}[{index}]", item, element)
+            for index, item in enumerate(value)
+        ]
+    return _coerce_scalar(path, value, expected)
+
+
+def _coerce_fields(cls: type, raw: Mapping[str, Any], section: str) -> Dict[str, Any]:
+    """Coerce ``raw`` values to the types annotated on dataclass ``cls``.
+
+    YAML's own typing is not trusted (PyYAML parses ``1e-4`` as a string), so
+    every numeric field is converted to the dataclass's declared ``int`` /
+    ``float`` here, with a ``ConfigError`` naming the offending key if that is
+    impossible.
+    """
+    hints = typing.get_type_hints(cls)
+    return {
+        key: _coerce_value(f"{section}.{key}", value, hints[key])
+        for key, value in raw.items()
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Section dataclasses
 # --------------------------------------------------------------------------- #
 
@@ -112,7 +212,7 @@ class ModelsConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "ModelsConfig":
         raw = _require_mapping("models", raw)
         _check_unknown("models", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "models"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {"primary": self.primary, "fallback": self.fallback}
@@ -131,9 +231,10 @@ class DatasetSpec:
 
     @classmethod
     def from_dict(cls, name: str, raw: Mapping[str, Any]) -> "DatasetSpec":
-        raw = _require_mapping(f"datasets.{name}", raw)
-        _check_unknown(f"datasets.{name}", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        section = f"datasets.{name}"
+        raw = _require_mapping(section, raw)
+        _check_unknown(section, raw, set(cls.ALLOWED))
+        return cls(**_coerce_fields(cls, raw, section))
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -212,7 +313,7 @@ class GenerationConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "GenerationConfig":
         raw = _require_mapping("generation", raw)
         _check_unknown("generation", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "generation"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {key: getattr(self, key) for key in sorted(self.ALLOWED)}
@@ -248,11 +349,7 @@ class ProbesConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "ProbesConfig":
         raw = _require_mapping("probes", raw)
         _check_unknown("probes", raw, set(cls.ALLOWED))
-        cfg = cls(**raw)
-        if cfg.layers is not None:
-            cfg.layers = [int(x) for x in cfg.layers]
-        cfg.c_grid = [float(x) for x in cfg.c_grid]
-        return cfg
+        return cls(**_coerce_fields(cls, raw, "probes"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -283,7 +380,7 @@ class SamplingConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "SamplingConfig":
         raw = _require_mapping("sampling", raw)
         _check_unknown("sampling", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "sampling"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {key: getattr(self, key) for key in sorted(self.ALLOWED)}
@@ -303,7 +400,7 @@ class EntailmentConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "EntailmentConfig":
         raw = _require_mapping("entailment", raw)
         _check_unknown("entailment", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "entailment"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {key: getattr(self, key) for key in sorted(self.ALLOWED)}
@@ -321,7 +418,7 @@ class CostsConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "CostsConfig":
         raw = _require_mapping("costs", raw)
         _check_unknown("costs", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "costs"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {"track_wall_clock": self.track_wall_clock}
@@ -343,7 +440,7 @@ class OutputConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "OutputConfig":
         raw = _require_mapping("output", raw)
         _check_unknown("output", raw, set(cls.ALLOWED))
-        return cls(**raw)
+        return cls(**_coerce_fields(cls, raw, "output"))
 
     def to_dict(self) -> Dict[str, Any]:
         return {key: getattr(self, key) for key in sorted(self.ALLOWED)}
@@ -402,9 +499,11 @@ class ExperimentConfig:
         _check_unknown("top level", raw, set(TOP_LEVEL_KEYS))
 
         cfg = cls(
-            seed=int(raw.get("seed", 42)),
-            device=str(raw.get("device", "cuda:0")),
-            fallback_device=str(raw.get("fallback_device", "cuda:1")),
+            seed=_coerce_value("seed", raw.get("seed", 42), int),
+            device=_coerce_value("device", raw.get("device", "cuda:0"), str),
+            fallback_device=_coerce_value(
+                "fallback_device", raw.get("fallback_device", "cuda:1"), str
+            ),
         )
         cfg.models = ModelsConfig.from_dict(raw.get("models", {}))
         cfg.datasets = DatasetsConfig.from_dict(raw.get("datasets", {}))
