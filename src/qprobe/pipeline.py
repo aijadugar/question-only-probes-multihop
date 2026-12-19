@@ -351,6 +351,78 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+# Stages whose work is timed by ``ctx.tracker``. Each persists its tracker at
+# the end so the next notebook process can merge it in the evaluate stage.
+COST_STAGES: Tuple[str, ...] = ("generate", "sample", "verbalized", "probes")
+
+
+def _reset_gpu_peak() -> None:
+    """Reset CUDA peak-memory counters for every visible GPU (no-op on CPU)."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            for index in range(torch.cuda.device_count()):
+                torch.cuda.reset_peak_memory_stats(index)
+    except Exception:
+        return
+
+
+def _gpu_peak_mb() -> Optional[float]:
+    """Measured peak CUDA memory allocated since the last reset, in MiB.
+
+    Returns ``None`` when no CUDA device is available; the cost row then shows
+    the GPU peak as missing, never as 0.
+    """
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None
+        peaks = [torch.cuda.max_memory_allocated(i) for i in range(torch.cuda.device_count())]
+        return float(max(peaks)) / (1024.0 ** 2) if peaks else None
+    except Exception:
+        return None
+
+
+def _cost_manifest_path(ctx: RunContext, stage: str) -> Path:
+    return ctx.path("manifests", f"costs_{stage}.json")
+
+
+def persist_stage_costs(ctx: RunContext, stage: str, tracker: cost_mod.CostTracker) -> Path:
+    """Atomically write a stage's tracker to ``manifests/costs_<stage>.json``.
+
+    A stage that did no new work (fully resumed) has an empty tracker; its
+    existing snapshot is kept so real earlier timings are not wiped.
+    """
+    path = _cost_manifest_path(ctx, stage)
+    if tracker.is_empty() and path.exists():
+        return path
+    payload = {"stage": stage, **tracker.to_dict()}
+    atomic_write_json(path, payload)
+    return path
+
+
+def merge_stage_costs(ctx: RunContext) -> cost_mod.CostTracker:
+    """Merge every ``manifests/costs_*.json`` with the in-memory tracker.
+
+    Each stage owns one snapshot file that a re-run overwrites, so the file on
+    disk is the latest measurement for that stage. In-memory entries replace the
+    matching (method, dataset) keys instead of adding to them, so a stage run in
+    the same process is never double counted.
+    """
+    merged = cost_mod.CostTracker()
+    for path in sorted(ctx.path("manifests").glob("costs_*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if isinstance(payload, dict):
+            merged.replace(cost_mod.CostTracker.from_dict(payload))
+    merged.replace(ctx.tracker)
+    return merged
+
+
 def _safe_metrics(
     scores: Sequence[float],
     labels: Sequence[int],
@@ -507,6 +579,7 @@ def _generate_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, 
 
     ensure_model(ctx)
     prompts = _render_prompts(ctx.tokenizer, [ex.question for ex in pending])
+    _reset_gpu_peak()
     started = time.time()
 
     def run(max_tokens: int = ctx.config.generation.max_new_tokens):
@@ -556,12 +629,13 @@ def _generate_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, 
     append_jsonl_many(out_path, generation_records)
     append_jsonl_many(corr_path, correctness_records)
     ctx.tracker.record(
-        "greedy_generation",
+        cost_mod.METHOD_GENERATION,
         dataset,
         n_questions=len(pending),
         forward_passes=sum(max(1, stat.n_tokens + (1 if stat.stopped_on_eos else 0)) for stat in stats),
         generated_tokens=sum(stat.n_tokens for stat in stats),
         seconds=elapsed,
+        gpu_memory_peak_mb=_gpu_peak_mb(),
     )
     accuracy = (
         float(np.mean([r["label"] == 0 for r in correctness_records]))
@@ -657,6 +731,7 @@ def _sample_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, An
         from .sampling import sample_answers
 
         prompts = [render_prompt(ctx.tokenizer, closed_book_messages(ex.question)) for ex in pending]
+        _reset_gpu_peak()
         started = time.time()
 
         sampling_stats: Dict[str, int] = {}
@@ -695,6 +770,7 @@ def _sample_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, An
             forward_passes=sampling_stats.get("forward_passes", 0),
             generated_tokens=sampling_stats.get("generated_tokens", 0),
             seconds=elapsed,
+            gpu_memory_peak_mb=_gpu_peak_mb(),
         )
         ctx.note(f"sample {dataset}/{split}: {len(pending)} new ({n_samples} samples each)")
     elif ctx.dry_run:
@@ -723,6 +799,7 @@ def _sample_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, An
 
         scorer = _nli_scorer(ctx)
         nli_calls_before = scorer.n_model_calls
+        _reset_gpu_peak()
         started = time.time()
         se_records = compute_semantic_entropy(
             [questions[i] for i in se_pending_idx],
@@ -761,6 +838,7 @@ def _sample_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str, An
             n_questions=len(combined),
             forward_passes=max(0, scorer.n_model_calls - nli_calls_before),
             seconds=time.time() - started,
+            gpu_memory_peak_mb=_gpu_peak_mb(),
         )
         ctx.note(
             f"semantic entropy {dataset}/{split}: {len(combined)} new, {failures} failed"
@@ -802,6 +880,7 @@ def _verbalized_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str
 
     if (v_pending or p_pending) and not ctx.dry_run:
         ensure_model(ctx)
+        _reset_gpu_peak()
         started = time.time()
         if v_pending:
             from .signals.verbalized import generate_verbalized_confidence
@@ -836,10 +915,12 @@ def _verbalized_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str
                 + sum(int(record.get("n_new_tokens", 0)) for record in records),
                 generated_tokens=sum(int(record.get("n_new_tokens", 0)) for record in records),
                 seconds=time.time() - started,
+                gpu_memory_peak_mb=_gpu_peak_mb(),
             )
         if p_pending:
             from .signals.ptrue import compute_ptrue
 
+            _reset_gpu_peak()
             started_p = time.time()
             records = compute_ptrue(
                 ctx.model,
@@ -868,6 +949,7 @@ def _verbalized_one_split(ctx: RunContext, dataset: str, split: str) -> Dict[str
                 n_questions=len(p_pending),
                 forward_passes=len(p_pending),
                 seconds=time.time() - started_p,
+                gpu_memory_peak_mb=_gpu_peak_mb(),
             )
     elif ctx.dry_run:
         ctx.note(
@@ -945,25 +1027,33 @@ def extract_features_for_split(ctx: RunContext, dataset: str, split: str) -> Dic
     # TBG (prompt only) and SLT (prompt+answer) are timed separately so the cost
     # table can attribute one forward pass per question to each probe.
     try:
+        _reset_gpu_peak()
         tbg_started = time.time()
         tbg = extract_tbg_only(ctx.model, ctx.tokenizer, prompts, layers, device=ctx.device)
         tbg_seconds = time.time() - tbg_started
+        tbg_peak = _gpu_peak_mb()
+        _reset_gpu_peak()
         slt_started = time.time()
         full = extract_hidden_states(
             ctx.model, ctx.tokenizer, prompts, answers, layers, device=ctx.device
         )
         slt_seconds = time.time() - slt_started
+        slt_peak = _gpu_peak_mb()
         slt = full["slt"]
     except NonFiniteError as exc:
         retry_float32(ctx, exc)
+        _reset_gpu_peak()
         tbg_started = time.time()
         tbg = extract_tbg_only(ctx.model, ctx.tokenizer, prompts, layers, device=ctx.device)
         tbg_seconds = time.time() - tbg_started
+        tbg_peak = _gpu_peak_mb()
+        _reset_gpu_peak()
         slt_started = time.time()
         full = extract_hidden_states(
             ctx.model, ctx.tokenizer, prompts, answers, layers, device=ctx.device
         )
         slt_seconds = time.time() - slt_started
+        slt_peak = _gpu_peak_mb()
         slt = full["slt"]
 
     save_hidden(tbg_path, tbg)
@@ -983,6 +1073,7 @@ def extract_features_for_split(ctx: RunContext, dataset: str, split: str) -> Dic
         n_questions=len(examples),
         forward_passes=len(examples),
         seconds=tbg_seconds,
+        gpu_memory_peak_mb=tbg_peak,
     )
     ctx.tracker.record(
         cost_mod.METHOD_SLT,
@@ -993,6 +1084,7 @@ def extract_features_for_split(ctx: RunContext, dataset: str, split: str) -> Dic
             len(generation[ex.id].get("answer_token_ids") or []) for ex in examples
         ),
         seconds=slt_seconds,
+        gpu_memory_peak_mb=slt_peak,
     )
     ctx.note(
         f"features {dataset}/{split}: {tbg.shape} layers={layers} "
@@ -1362,9 +1454,22 @@ def stage_evaluate(ctx: RunContext) -> Dict[str, Any]:
             f"TBG AUROC={metrics.get('tbg_probe', {}).get('auroc')}"
         )
 
-    # Costs
-    rows = cost_mod.cost_table_rows(ctx.tracker.summary())
-    atomic_write_json(ctx.path("costs.json"), {**ctx.tracker.to_dict(), "rows": rows})
+    # Costs: merge every stage's persisted snapshot (manifest/costs_<stage>.json)
+    # with any in-memory entries, so costs survive papermill's per-notebook
+    # processes. Missing stages keep rows with None ("--"), never 0.
+    merged = merge_stage_costs(ctx)
+    merged_summary = merged.summary()
+    row_datasets = list(ctx.datasets)
+    for per_method in merged_summary.values():
+        for recorded_dataset in per_method:
+            if recorded_dataset not in row_datasets:
+                row_datasets.append(recorded_dataset)
+    rows = cost_mod.cost_table_rows(
+        merged_summary,
+        methods=cost_mod.RECORDED_METHODS,
+        datasets=row_datasets,
+    )
+    atomic_write_json(ctx.path("costs.json"), {**merged.to_dict(), "rows": rows})
     return summary
 
 
@@ -1472,13 +1577,14 @@ def stage_figures(ctx: RunContext) -> Dict[str, Any]:
             dataset = row["dataset"]
             method = row["method"]
             auroc_value = payloads.get(dataset, {}).get("methods", {}).get(method, {}).get("auroc")
-            if auroc_value is None or not np.isfinite(row.get("seconds_per_question", np.nan)):
+            seconds = row.get("seconds_per_question")
+            if auroc_value is None or seconds is None or not np.isfinite(seconds):
                 continue
             cost_rows.append(
                 {
                     "method": method,
                     "dataset": dataset,
-                    "seconds_per_question": row["seconds_per_question"],
+                    "seconds_per_question": seconds,
                     "auroc": auroc_value,
                 }
             )
@@ -1563,7 +1669,20 @@ def run_stage(ctx: RunContext, stage: str) -> Dict[str, Any]:
             "nli_device": ctx.nli_device,
         },
     ):
-        result = STAGE_FUNCTIONS[stage](ctx)
+        if stage in COST_STAGES:
+            # Give every stage a fresh tracker so the snapshot written to
+            # manifests/costs_<stage>.json contains only that stage's timings.
+            stage_tracker = cost_mod.CostTracker()
+            previous_tracker = ctx.tracker
+            ctx.tracker = stage_tracker
+            try:
+                result = STAGE_FUNCTIONS[stage](ctx)
+            finally:
+                ctx.tracker = previous_tracker
+            previous_tracker.replace(stage_tracker)
+            persist_stage_costs(ctx, stage, stage_tracker)
+        else:
+            result = STAGE_FUNCTIONS[stage](ctx)
     elapsed = time.time() - started
     ctx.note(f"stage {stage} finished in {elapsed:.1f}s")
     return {"stage": stage, "seconds": elapsed, "result": result}
