@@ -327,10 +327,15 @@ def _write_cost_table(
         [
             "method",
             "dataset",
+            "n_questions",
+            "forward_passes",
+            "generated_tokens",
+            "seconds",
             "forward_passes_per_question",
             "generated_tokens_per_question",
             "seconds_per_question",
-            "n_questions",
+            "gpu_memory_peak_mb",
+            "measured",
         ],
     )
     return out_dir / "cost.tex"
@@ -419,7 +424,8 @@ def _render_real_figures(
             auroc_value = (
                 payloads.get(row["dataset"], {}).get("methods", {}).get(row["method"], {}).get("auroc")
             )
-            if auroc_value is None or not np.isfinite(row.get("seconds_per_question", np.nan)):
+            seconds = row.get("seconds_per_question")
+            if auroc_value is None or seconds is None or not np.isfinite(seconds):
                 continue
             rows.append({**row, "auroc": auroc_value})
         if rows:
@@ -708,6 +714,9 @@ def _demo_costs(seed: int = 13) -> Dict[str, Any]:
                 "forward_passes_per_question": base_passes[method],
                 "generated_tokens_per_question": base_passes[method],
                 "seconds_per_question": seconds,
+                # Demo has no GPU measurement; never fabricate a memory number.
+                "gpu_memory_peak_mb": None,
+                "measured": True,
             }
             entries.append(entry)
             rows.append(entry)
