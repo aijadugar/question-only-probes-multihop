@@ -280,6 +280,21 @@ def test_kaggle_script_never_upgrades_torch():
     assert all("torch" not in line and "transformers" not in line for line in pinned), pinned
 
 
+def test_kaggle_script_reports_mode_from_run_meta():
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    assert "run_meta.json" in script
+    assert "detect_results_mode" in script
+    assert 'Mode: SMOKE RUN -- NOT FINAL RESULTS' in script
+    assert "paper_assets_smoke" in script
+    assert "paper_assets_smoke.zip" in script
+    # The final output line is the mode `case` block; its smoke branch must be
+    # the dedicated smoke line, and nothing prints REAL RESULTS after it.
+    assert script.rstrip().endswith("esac")
+    tail = script.rsplit("case ", 1)[-1]
+    assert 'smoke) echo "Mode: SMOKE RUN -- NOT FINAL RESULTS"' in tail
+    assert 'full|unknown) echo "Mode: REAL RESULTS"' in tail
+
+
 def test_verify_setup_exists_and_has_kaggle_flag():
     script = REPO_ROOT / "scripts" / "verify_setup.py"
     text = script.read_text(encoding="utf-8")
