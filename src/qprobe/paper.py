@@ -4,6 +4,12 @@ Real mode
     ``build_assets(results_dir="results")`` refuses to run (listing the missing
     files) until real scores exist, and never reads or writes the demo folders.
 
+Smoke mode
+    When the results directory's ``run_meta.json`` says ``mode == "smoke"``,
+    assets go to ``paper_assets_smoke/``, every figure is watermarked
+    "SMOKE RUN, NOT RESULTS", ``values.tex`` sets ``\\SmokeMode{1}``, and the
+    README results block is never touched.
+
 Demo mode
     ``build_assets(demo=True)`` fabricates *clearly synthetic* inputs under
     ``results_demo/``, writes assets under ``paper_assets_demo/``, watermarks
@@ -31,6 +37,10 @@ from .metrics import reliability_data
 DEMO_DIR_NAME = "results_demo"
 DEMO_ASSETS_NAME = "paper_assets_demo"
 DEMO_WATERMARK = "SYNTHETIC DEMO, NOT RESULTS"
+SMOKE_DIR_NAME = "results_smoke"
+SMOKE_ASSETS_NAME = "paper_assets_smoke"
+SMOKE_WATERMARK = "SMOKE RUN, NOT RESULTS"
+RUN_META_FILENAME = "run_meta.json"
 
 # The paper skeleton. It lives *inside* the bundle (and is committed as
 # paper/main.tex) and every path below is relative to the bundle root, so the
@@ -136,6 +146,25 @@ def _load_json(path: Path) -> Dict[str, Any]:
         return json.load(handle)
 
 
+def results_mode(results_dir: Path | str) -> Optional[str]:
+    """Return ``run_meta.json``'s ``mode`` (``None`` when absent or unreadable).
+
+    The build's mode is read from the results themselves -- never guessed from a
+    CLI flag -- so a smoke tree can never be reported as a real run.
+    """
+    path = Path(results_dir) / RUN_META_FILENAME
+    if not path.exists():
+        return None
+    try:
+        payload = _load_json(path)
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    mode = payload.get("mode")
+    return str(mode) if mode is not None else None
+
+
 def _metric_payloads(results_dir: Path, datasets: Sequence[str]) -> Dict[str, Dict[str, Any]]:
     payloads: Dict[str, Dict[str, Any]] = {}
     for dataset in datasets:
@@ -154,16 +183,26 @@ def _probe_payloads(results_dir: Path, datasets: Sequence[str]) -> Dict[str, Dic
     return payloads
 
 
+def _label_note(*, demo: bool, smoke: bool) -> str:
+    """Caption suffix that keeps non-final tables from looking like results."""
+    if demo:
+        return " SYNTHETIC DEMO -- NOT RESULTS."
+    if smoke:
+        return " SMOKE RUN -- NOT FINAL RESULTS."
+    return ""
+
+
 def _write_tables(
     payloads: Mapping[str, Mapping[str, Any]],
     out_dir: Path,
     *,
     demo: bool,
+    smoke: bool = False,
 ) -> Dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     datasets = list(payloads)
     methods = [m for m in METHODS if any(m in payloads[d].get("methods", {}) for d in datasets)]
-    demo_note = " SYNTHETIC DEMO -- NOT RESULTS." if demo else ""
+    demo_note = _label_note(demo=demo, smoke=smoke)
 
     auroc_results = {
         dataset: {
@@ -258,7 +297,12 @@ def _write_tables(
 
 
 def _write_cost_table(
-    results_dir: Path, out_dir: Path, datasets: Sequence[str], *, demo: bool
+    results_dir: Path,
+    out_dir: Path,
+    datasets: Sequence[str],
+    *,
+    demo: bool,
+    smoke: bool = False,
 ) -> Optional[Path]:
     path = results_dir / "costs.json"
     if not path.exists():
@@ -268,7 +312,7 @@ def _write_cost_table(
     if not rows:
         return None
     out_dir.mkdir(parents=True, exist_ok=True)
-    note = " SYNTHETIC DEMO -- NOT RESULTS." if demo else ""
+    note = _label_note(demo=demo, smoke=smoke)
     tables.write_tex(
         out_dir / "cost.tex",
         tables.cost_table(
@@ -298,8 +342,9 @@ def _render_real_figures(
     datasets: Sequence[str],
     *,
     demo: bool,
+    smoke: bool = False,
 ) -> List[Path]:
-    watermark = DEMO_WATERMARK if demo else None
+    watermark = DEMO_WATERMARK if demo else (SMOKE_WATERMARK if smoke else None)
     payloads = _metric_payloads(results_dir, datasets)
     written: List[Path] = []
 
@@ -421,9 +466,14 @@ def _write_references_bib(bundle_dir: Path, repo_root: Path) -> Path:
     return target
 
 
-def _write_bundle_readme(out_dir: Path, *, demo: bool) -> Path:
+def _write_bundle_readme(out_dir: Path, *, demo: bool, smoke: bool = False) -> Path:
     readme = out_dir / "README_UPLOAD.txt"
-    label = f"{DEMO_WATERMARK} (demo assets)" if demo else "Paper assets"
+    if demo:
+        label = f"{DEMO_WATERMARK} (demo assets)"
+    elif smoke:
+        label = f"{SMOKE_WATERMARK} (smoke-run assets)"
+    else:
+        label = "Paper assets"
     readme.write_text(
         f"{label}\n"
         "====================\n\n"
@@ -722,22 +772,42 @@ def build_assets(
     bundle: bool = True,
     compile_paper: bool = True,
 ) -> Dict[str, Any]:
-    """Build formulas, diagrams, figures, tables, values and the Overleaf bundle."""
+    """Build formulas, diagrams, figures, tables, values and the Overleaf bundle.
+
+    The mode comes from the results themselves: ``--demo`` is synthetic,
+    otherwise ``run_meta.json`` in the results directory decides between
+    ``smoke`` (``paper_assets_smoke/``, watermarked, never touches README) and
+    the full run (``paper_assets/``, may update the README results block).
+    """
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
 
     if demo:
         results_path = Path(results_dir) if results_dir else root / DEMO_DIR_NAME
-        assets = Path(paper_assets_dir) if paper_assets_dir else root / DEMO_ASSETS_NAME
+        mode = "demo"
         write_demo_results(results_path)
-        readme_target = None  # the README is never touched in demo mode
     else:
         results_path = Path(results_dir) if results_dir else root / "results"
-        assets = Path(paper_assets_dir) if paper_assets_dir else root / "paper_assets"
+        mode = results_mode(results_path) or "full"
+    smoke = mode == "smoke"
+
+    if demo:
+        default_assets = root / DEMO_ASSETS_NAME
+    elif smoke:
+        default_assets = root / SMOKE_ASSETS_NAME
+    else:
+        default_assets = root / "paper_assets"
+    assets = Path(paper_assets_dir) if paper_assets_dir else default_assets
+
+    # Only a full run may publish into the README results block.
+    readme_target = None
+    if not demo and not smoke:
         readme_target = Path(readme_path) if readme_path else root / "README.md"
+
+    if not demo:
         missing = values_mod.missing_result_files(results_path, datasets)
         if missing:
             raise FileNotFoundError(
-                "Real results are incomplete; refusing to build paper assets from nothing.\n"
+                "Results are incomplete; refusing to build paper assets from nothing.\n"
                 "Missing files:\n  " + "\n  ".join(missing) + "\n"
                 "Run the pipeline first, or use --demo for synthetic assets."
             )
@@ -745,9 +815,17 @@ def build_assets(
     docs = Path(docs_dir) if docs_dir else root / "docs"
     assets.mkdir(parents=True, exist_ok=True)
     outputs = AssetOutputs(root=assets)
+    watermark = DEMO_WATERMARK if demo else (SMOKE_WATERMARK if smoke else None)
+    outputs.add("mode", mode)
+    outputs.add("watermark", watermark)
 
     # 1. formulas (single LaTeX source) + markdown mirror
-    header = "SYNTHETIC DEMO -- NOT RESULTS" if demo else ""
+    if demo:
+        header = DEMO_WATERMARK
+    elif smoke:
+        header = "SMOKE RUN -- NOT FINAL RESULTS"
+    else:
+        header = ""
     formulas_paths = formulas.write_formulas(assets, docs, header=header)
     outputs.add("formulas", formulas_paths["tex"])
     outputs.add("formulas_markdown", formulas_paths["markdown"])
@@ -758,22 +836,27 @@ def build_assets(
 
     # 3. tables
     payloads = _metric_payloads(results_path, datasets)
-    table_paths = _write_tables(payloads, assets / "tables", demo=demo)
-    cost_path = _write_cost_table(results_path, assets / "tables", datasets, demo=demo)
+    table_paths = _write_tables(payloads, assets / "tables", demo=demo, smoke=smoke)
+    cost_path = _write_cost_table(
+        results_path, assets / "tables", datasets, demo=demo, smoke=smoke
+    )
     if cost_path is not None:
         table_paths["cost_tex"] = cost_path
     outputs.add("tables", {key: str(value) for key, value in table_paths.items()})
 
     # 4. figures
-    figure_paths = _render_real_figures(results_path, assets / "figures", datasets, demo=demo)
+    figure_paths = _render_real_figures(
+        results_path, assets / "figures", datasets, demo=demo, smoke=smoke
+    )
     outputs.add("figures", [str(p) for p in figure_paths])
 
-    # 5. values (+ README block in real mode)
+    # 5. values (+ README block in full runs only)
     values = values_mod.collect_from_results(results_path)
     values_paths = values_mod.write_values(
         values,
         assets,
         demo=demo,
+        smoke=smoke,
         readme_path=readme_target,
     )
     outputs.add("values", {key: str(value) for key, value in values_paths.items()})
@@ -783,7 +866,7 @@ def build_assets(
     _write_references_bib(assets, root)
     main_tex = _write_main_tex(assets)
     outputs.add("main_tex", str(main_tex))
-    _write_bundle_readme(assets, demo=demo)
+    _write_bundle_readme(assets, demo=demo, smoke=smoke)
     if bundle:
         outputs.add("zip", str(_zip_dir(assets, assets.parent / f"{assets.name}.zip")))
 
