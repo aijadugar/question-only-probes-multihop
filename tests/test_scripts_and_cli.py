@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -295,11 +296,153 @@ def test_kaggle_script_reports_mode_from_run_meta():
     assert 'full|unknown) echo "Mode: REAL RESULTS"' in tail
 
 
+def test_kaggle_script_defaults_hf_home_on_kaggle():
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    assert "HF_HOME" in script
+    assert "/tmp/hf_cache" in script
+    assert "export HF_HOME" in script
+
+
+def test_kaggle_script_only_builds_paper_assets_with_notebook_07():
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    assert "includes_paper_notebook()" in script
+    assert 'if ! includes_paper_notebook "${FROM_IDX}" "${TO_IDX}"; then' in script
+    assert "PAPER_ASSETS_BUILT" in script
+    # the assets zip is guarded by the built flag, so partial runs never ship stale assets
+    assert '"${PAPER_ASSETS_BUILT}" -eq 1' in script
+    assert "print_completed_notebooks" in script
+
+
+def test_includes_paper_notebook_helper():
+    bash = shutil_which("bash")
+    if bash is None:
+        pytest.skip("bash not available")
+    script = (REPO_ROOT / "scripts" / "kaggle_run.sh").read_text(encoding="utf-8")
+    function = re.search(
+        r"^includes_paper_notebook\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL
+    )
+    assert function is not None
+    snippet = "LAST_NOTEBOOK_INDEX=7\n" + function.group(0)
+    for from_idx, to_idx, expected in (
+        (0, 5, "NO"),
+        (3, 6, "NO"),
+        (0, 7, "YES"),
+        (7, 7, "YES"),
+        (0, 8, "YES"),
+        (8, 9, "NO"),
+    ):
+        completed = subprocess.run(
+            [
+                bash,
+                "-c",
+                snippet
+                + f'\nif includes_paper_notebook {from_idx} {to_idx}; then echo YES; else echo NO; fi',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip() == expected, (from_idx, to_idx, completed.stdout)
+
+
+def _make_kaggle_sandbox(tmp_path):
+    """Fake pip/papermill/python so kaggle_run.sh can run without GPU or network."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.log"
+    calls.write_text("", encoding="utf-8")
+    real_python = Path(sys.executable).as_posix()
+    calls_posix = calls.as_posix()
+
+    def write_shim(name: str, body: str) -> None:
+        path = bin_dir / name
+        path.write_text(body, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+
+    write_shim("pip", "#!/usr/bin/env bash\nexit 0\n")
+    write_shim("papermill", "#!/usr/bin/env bash\nexit 0\n")
+    write_shim("nvidia-smi", '#!/usr/bin/env bash\necho "GPU 0: fake"\n')
+    write_shim(
+        "python",
+        "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                'if [[ "${1:-}" == "scripts/verify_setup.py" ]]; then',
+                f'  echo verify_setup >> "{calls_posix}"',
+                "  exit 0",
+                "fi",
+                'if [[ "${1:-}" == "scripts/make_paper_assets.py" ]]; then',
+                f'  echo "make_paper_assets $*" >> "{calls_posix}"',
+                "  exit 0",
+                "fi",
+                f'exec "{real_python}" "$@"',
+                "",
+            ]
+        ),
+    )
+    return bin_dir, calls
+
+
+def _run_kaggle_script(tmp_path, *args):
+    bash = shutil_which("bash")
+    if bash is None:
+        pytest.skip("bash not available")
+    bin_dir, calls = _make_kaggle_sandbox(tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    env["WORKSPACE"] = workspace.as_posix()
+    env.pop("HF_HOME", None)
+    completed = subprocess.run(
+        [bash, str(REPO_ROOT / "scripts" / "kaggle_run.sh"), *args],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout, calls.read_text(encoding="utf-8"), workspace
+
+
+def test_kaggle_script_partial_run_skips_paper_assets(tmp_path):
+    stdout, calls, workspace = _run_kaggle_script(tmp_path, "--from", "0", "--to", "5")
+
+    assert "make_paper_assets" not in calls
+    assert "Skipping paper assets" in stdout
+    assert "Partial run: paper assets were NOT built" in stdout
+    assert "done: 00_kaggle_setup" in stdout
+    assert "done: 05_train_probes" in stdout
+    assert "done: 06_evaluate_transfer" not in stdout
+    # results are still zipped; no paper-asset zip is produced
+    assert (workspace / "results.zip").exists()
+    assert not (workspace / "paper_assets.zip").exists()
+    assert not (workspace / "paper_assets_smoke.zip").exists()
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    assert lines[-1] == "Mode: PARTIAL RUN -- PAPER ASSETS NOT BUILT"
+
+
+def test_kaggle_script_full_range_builds_paper_assets(tmp_path):
+    stdout, calls, workspace = _run_kaggle_script(tmp_path, "--from", "0", "--to", "7")
+
+    assert "make_paper_assets" in calls
+    assert "done: 07_figures_tables_paper" in stdout
+    assert "Skipping paper assets" not in stdout
+    assert (workspace / "results.zip").exists()
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    # The shim never creates metrics, so the script takes the clearly-labelled demo path.
+    assert lines[-1] == "Mode: SYNTHETIC DEMO -- NOT RESULTS"
+
+
 def test_verify_setup_exists_and_has_kaggle_flag():
     script = REPO_ROOT / "scripts" / "verify_setup.py"
     text = script.read_text(encoding="utf-8")
     assert "--kaggle" in text
     assert "sys.exit(main())" in text
+    assert "QPROBE_MIN_RESULTS_GB" in text
+    assert "QPROBE_MIN_HF_CACHE_GB" in text
+    assert "/tmp/hf_cache" in text
 
 
 def test_run_stage_script_points_at_the_cli():
