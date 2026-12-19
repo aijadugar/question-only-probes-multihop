@@ -221,12 +221,13 @@ def collect_from_results(results_dir: Path | str) -> Dict[str, Any]:
     for row in costs.get("rows", []):
         method = row["method"]
         dataset = row["dataset"]
-        values[f"cost_fwd_per_q_{method}_{dataset}"] = float(
-            row.get("forward_passes_per_question", float("nan"))
-        )
-        values[f"cost_sec_per_q_{method}_{dataset}"] = float(
-            row.get("seconds_per_question", float("nan"))
-        )
+        # Missing cost rows are stored as null; never turn them into a 0 macro.
+        fwd_per_q = row.get("forward_passes_per_question")
+        sec_per_q = row.get("seconds_per_question")
+        if fwd_per_q is not None:
+            values[f"cost_fwd_per_q_{method}_{dataset}"] = float(fwd_per_q)
+        if sec_per_q is not None:
+            values[f"cost_sec_per_q_{method}_{dataset}"] = float(sec_per_q)
 
     return finite_values(values)
 
