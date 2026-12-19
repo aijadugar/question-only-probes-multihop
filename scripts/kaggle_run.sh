@@ -58,7 +58,31 @@ else
   MODE_LABEL="full"
 fi
 
+# Defaults; the paper-asset location is refined from run_meta.json after the
+# notebooks run (see section 6). Never guessed from the --smoke flag.
+RESULTS_MODE="unknown"
+PAPER_ASSET_MODE="unknown"
+ASSETS_DIR="${REPO_DIR}/paper_assets"
+ASSETS_ZIP="${WORKSPACE}/paper_assets.zip"
+
 log() { printf '\n=== %s ===\n' "$*"; }
+
+# Read `mode` from <results>/run_meta.json; prints smoke|full|unknown.
+detect_results_mode() {
+  python - "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1]) / "run_meta.json"
+try:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    mode = payload.get("mode")
+except Exception:
+    mode = None
+print(mode if mode in ("smoke", "full") else "unknown")
+PY
+}
 
 # ---------------------------------------------------------------------------
 # 1. Locate or clone the repository
@@ -186,19 +210,17 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(path, str(rel))
 print(f"wrote {target} ({target.stat().st_size / 1024**2:.1f} MB)")
 PY
-  if [[ -d "${REPO_DIR}/paper_assets" ]]; then
-    (cd "${REPO_DIR}" && python - <<'PY' || true
-import zipfile
+  if [[ -d "${ASSETS_DIR}" ]]; then
+    python - "${ASSETS_DIR}" "${ASSETS_ZIP}" <<'PY' || true
+import sys, zipfile
 from pathlib import Path
-source = Path("paper_assets")
-target = Path("/kaggle/working/paper_assets.zip")
+source, target = Path(sys.argv[1]), Path(sys.argv[2])
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in sorted(source.rglob("*")):
         if path.is_file():
-            archive.write(path, str(path))
+            archive.write(path, str(source.name / path.relative_to(source)))
 print(f"wrote {target} ({target.stat().st_size / 1024**2:.1f} MB)")
 PY
-    )
   fi
   return "${exit_code}"
 }
@@ -242,11 +264,24 @@ done
 # 6. Paper assets
 # ---------------------------------------------------------------------------
 log "Building paper assets"
+# Mode is read from the results' run_meta.json, never from the --smoke flag.
+RESULTS_MODE="$(detect_results_mode "${RESULTS_DIR}")"
+echo "Detected results mode: ${RESULTS_MODE}"
+if [[ "${RESULTS_MODE}" == "smoke" ]]; then
+  ASSETS_DIR="${REPO_DIR}/paper_assets_smoke"
+  ASSETS_ZIP="${WORKSPACE}/paper_assets_smoke.zip"
+else
+  ASSETS_DIR="${REPO_DIR}/paper_assets"
+  ASSETS_ZIP="${WORKSPACE}/paper_assets.zip"
+fi
+
 if [[ -f "${RESULTS_DIR}/metrics/triviaqa.json" ]]; then
+  PAPER_ASSET_MODE="${RESULTS_MODE}"
   python scripts/make_paper_assets.py --results-dir "${RESULTS_DIR}" \
     || echo "WARNING: paper asset build failed; results are still zipped"
 else
-  echo "No real metrics yet; building clearly-labelled demo assets instead"
+  PAPER_ASSET_MODE="demo"
+  echo "No metrics yet; building clearly-labelled demo assets instead"
   python scripts/make_paper_assets.py --demo || echo "WARNING: demo asset build failed"
 fi
 
@@ -256,7 +291,13 @@ fi
 log "Done"
 echo "Download from the Kaggle output panel:"
 echo "  ${RESULTS_ZIP}"
-echo "  ${WORKSPACE}/paper_assets.zip"
+echo "  ${ASSETS_ZIP}"
 trap - EXIT
 finalize
 echo "zips written."
+case "${PAPER_ASSET_MODE}" in
+  smoke) echo "Mode: SMOKE RUN -- NOT FINAL RESULTS" ;;
+  demo) echo "Mode: SYNTHETIC DEMO -- NOT RESULTS" ;;
+  full|unknown) echo "Mode: REAL RESULTS" ;;
+  *) echo "Mode: SYNTHETIC DEMO -- NOT RESULTS" ;;
+esac
