@@ -20,6 +20,19 @@ from qprobe.config import REPO_ROOT  # noqa: E402
 from qprobe.paper import build_assets  # noqa: E402
 from qprobe.utils import configure_logging  # noqa: E402
 
+# The final line is derived from the results' own run_meta.json (see
+# qprobe.paper.build_assets); an unknown mode falls back to the demo label so
+# the script can never claim "REAL RESULTS" for something it cannot vouch for.
+MODE_LINES = {
+    "demo": "SYNTHETIC DEMO -- NOT RESULTS",
+    "smoke": "SMOKE RUN -- NOT FINAL RESULTS",
+    "full": "REAL RESULTS",
+}
+
+
+def mode_line(mode: str | None) -> str:
+    return "Mode: " + MODE_LINES.get(mode or "demo", MODE_LINES["demo"])
+
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Build formulas, diagrams, figures, tables and values.")
@@ -30,6 +43,9 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--results-dir", default=None, help="Override the results directory.")
     parser.add_argument("--paper-assets-dir", default=None, help="Override the assets output directory.")
+    parser.add_argument(
+        "--docs-dir", default=None, help="Override the docs directory (formulas.md, diagrams/)."
+    )
     parser.add_argument(
         "--no-zip", action="store_true", help="Skip writing the Overleaf bundle zip."
     )
@@ -47,6 +63,7 @@ def main(argv=None) -> int:
             demo=args.demo,
             repo_root=REPO_ROOT,
             paper_assets_dir=args.paper_assets_dir,
+            docs_dir=args.docs_dir,
             bundle=not args.no_zip,
             compile_paper=not args.no_compile,
         )
@@ -68,13 +85,9 @@ def main(argv=None) -> int:
                 + str(compile_status.get("log_tail", "no log captured")),
                 file=sys.stderr,
             )
-            print(
-                "\nMode: " + ("SYNTHETIC DEMO -- NOT RESULTS" if args.demo else "REAL RESULTS")
-            )
+            print("\n" + mode_line(outputs.get("mode")))
             return 1
-    print(
-        "\nMode: " + ("SYNTHETIC DEMO -- NOT RESULTS" if args.demo else "REAL RESULTS")
-    )
+    print("\n" + mode_line(outputs.get("mode")))
     return 0
 
 
