@@ -263,6 +263,102 @@ def test_smoke_defaults_to_a_separate_results_root(tmp_path, monkeypatch):
     assert ctx.results_dir != tmp_path / "results"
 
 
+def _write_probe_inputs(ctx, dataset, labels_by_split, layers=(0, 1), dim=4):
+    """Train/val splits + correctness labels + pre-extracted TBG/SLT features."""
+    for split, labels in labels_by_split.items():
+        examples = [
+            Example(
+                id=f"{dataset}-{split}-{i}",
+                dataset=dataset,
+                question=f"{split} probe question {i}?",
+                gold_answers=[f"a{i}"],
+            )
+            for i in range(len(labels))
+        ]
+        write_split(ctx.dataset_path(dataset, split), examples)
+        append_jsonl_many(
+            ctx.raw_path("correctness", dataset, split),
+            [
+                {
+                    "id": example.id,
+                    "dataset": dataset,
+                    "split": split,
+                    "label": int(label),
+                }
+                for example, label in zip(examples, labels, strict=True)
+            ],
+        )
+        rng = np.random.default_rng(0)
+        for kind in ("tbg", "slt"):
+            features = rng.normal(size=(len(examples), len(layers), dim)).astype(np.float16)
+            np.save(ctx.path("features", f"{dataset}_{split}_{kind}.npy"), features)
+        ctx.path("features", f"{dataset}_{split}_ids.json").write_text(
+            json.dumps(
+                {
+                    "dataset": dataset,
+                    "split": split,
+                    "ids": [example.id for example in examples],
+                    "layers": list(layers),
+                    "shape": [len(examples), len(layers), dim],
+                    "has_slt": [True] * len(examples),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+
+def _single_class_probe_tree(ctx, dataset):
+    # All-correct labels -> neither split has both classes -> fit_probe ValueError.
+    _write_probe_inputs(ctx, dataset, {"train": [0] * 12, "val": [0] * 6})
+
+
+def test_stage_probes_fails_hard_for_triviaqa_in_full_run(tmp_path):
+    ctx = build_context(results_dir=tmp_path / "results", datasets=(DATASET,))
+    _single_class_probe_tree(ctx, DATASET)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        run_stage(ctx, "probes")
+
+    message = str(excinfo.value)
+    assert "TBG probe failed on triviaqa" in message
+    assert "SLT probe failed on triviaqa" in message
+    assert "single class" in message
+
+    # The error is persisted even though the stage failed.
+    payload = json.loads(ctx.path("probes", f"{DATASET}.json").read_text(encoding="utf-8"))
+    assert "single class" in payload["tbg_error"]
+    assert "single class" in payload["slt_error"]
+    assert "tbg" not in payload and "slt" not in payload
+    manifest = json.loads(ctx.path("manifests", "probes.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+
+
+def test_stage_probes_allows_skipping_triviaqa_in_smoke_mode(tmp_path):
+    ctx = build_context(results_dir=tmp_path / "results", datasets=(DATASET,), smoke=True)
+    _single_class_probe_tree(ctx, DATASET)
+
+    result = run_stage(ctx, "probes")  # must not raise
+
+    payload = json.loads(ctx.path("probes", f"{DATASET}.json").read_text(encoding="utf-8"))
+    assert "single class" in payload["tbg_error"]
+    assert "single class" in payload["slt_error"]
+    assert result["result"]["datasets"][DATASET]["tbg_error"] == payload["tbg_error"]
+    manifest = json.loads(ctx.path("manifests", "probes.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "ok"
+
+
+def test_stage_probes_skips_non_triviaqa_probe_failure_in_full_run(tmp_path):
+    ctx = build_context(results_dir=tmp_path / "results", datasets=("hotpotqa",))
+    _single_class_probe_tree(ctx, "hotpotqa")
+
+    result = run_stage(ctx, "probes")  # in-domain reference only; skip allowed
+
+    payload = json.loads(ctx.path("probes", "hotpotqa.json").read_text(encoding="utf-8"))
+    assert "single class" in payload["tbg_error"]
+    assert "single class" in payload["slt_error"]
+    assert result["result"]["datasets"]["hotpotqa"]["tbg_error"]
+
+
 def test_cross_dataset_duplicates_are_removed_from_target_test(tmp_path):
     """A target-test question identical to a TriviaQA probe question is dropped."""
     from qprobe.pipeline import _remove_cross_dataset_duplicates
