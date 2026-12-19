@@ -10,15 +10,22 @@
 # paper assets. A failure trap still zips whatever completed.
 set -euo pipefail
 
+# Kaggle's working disk is small; keep the Hugging Face cache on /tmp unless
+# the caller already chose a location.
+if [[ -z "${HF_HOME:-}" ]] && { [[ -d /kaggle ]] || [[ -n "${KAGGLE_KERNEL_RUN_TYPE:-}" ]]; }; then
+  export HF_HOME="/tmp/hf_cache"
+fi
+
 GITHUB_USER="${GITHUB_USER:-aijadugar}"
 REPO="${REPO:-question-only-probes-multihop}"
 WORKSPACE="${WORKSPACE:-/kaggle/working}"
 REPO_DIR="${WORKSPACE}/${REPO}"
 
+LAST_NOTEBOOK_INDEX=7  # 07_figures_tables_paper builds the paper assets
 SMOKE=0
 MODEL=""
 FROM_IDX=0
-TO_IDX=7
+TO_IDX="${LAST_NOTEBOOK_INDEX}"
 INCLUDE_FEATURES=0
 NO_ZIP=0
 
@@ -62,10 +69,34 @@ fi
 # notebooks run (see section 6). Never guessed from the --smoke flag.
 RESULTS_MODE="unknown"
 PAPER_ASSET_MODE="unknown"
+PAPER_ASSETS_BUILT=0
 ASSETS_DIR="${REPO_DIR}/paper_assets"
 ASSETS_ZIP="${WORKSPACE}/paper_assets.zip"
 
 log() { printf '\n=== %s ===\n' "$*"; }
+
+# True when the requested notebook range includes the final notebook (07),
+# the only one that builds paper assets.
+includes_paper_notebook() {
+  local from="$1"
+  local to="$2"
+  (( from <= LAST_NOTEBOOK_INDEX && to >= LAST_NOTEBOOK_INDEX ))
+}
+
+# Print which notebook stages completed (done markers are the source of truth).
+print_completed_notebooks() {
+  echo "Completed notebook stages in ${EXEC_DIR}:"
+  local found=0
+  for name in "${NOTEBOOKS[@]}"; do
+    if [[ -f "${EXEC_DIR}/${name}.done" ]]; then
+      echo "  done: ${name}"
+      found=1
+    fi
+  done
+  if [[ "${found}" -eq 0 ]]; then
+    echo "  (none)"
+  fi
+}
 
 # Read `mode` from <results>/run_meta.json; prints smoke|full|unknown.
 detect_results_mode() {
@@ -210,7 +241,7 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(path, str(rel))
 print(f"wrote {target} ({target.stat().st_size / 1024**2:.1f} MB)")
 PY
-  if [[ -d "${ASSETS_DIR}" ]]; then
+  if [[ "${PAPER_ASSETS_BUILT}" -eq 1 && -d "${ASSETS_DIR}" ]]; then
     python - "${ASSETS_DIR}" "${ASSETS_ZIP}" <<'PY' || true
 import sys, zipfile
 from pathlib import Path
@@ -260,29 +291,45 @@ for INDEX in "${!NOTEBOOKS[@]}"; do
   echo "Finished ${NAME} in $((END - START))s"
 done
 
-# ---------------------------------------------------------------------------
-# 6. Paper assets
-# ---------------------------------------------------------------------------
-log "Building paper assets"
-# Mode is read from the results' run_meta.json, never from the --smoke flag.
-RESULTS_MODE="$(detect_results_mode "${RESULTS_DIR}")"
-echo "Detected results mode: ${RESULTS_MODE}"
-if [[ "${RESULTS_MODE}" == "smoke" ]]; then
-  ASSETS_DIR="${REPO_DIR}/paper_assets_smoke"
-  ASSETS_ZIP="${WORKSPACE}/paper_assets_smoke.zip"
-else
-  ASSETS_DIR="${REPO_DIR}/paper_assets"
-  ASSETS_ZIP="${WORKSPACE}/paper_assets.zip"
-fi
+log "Completed notebook stages"
+print_completed_notebooks
 
-if [[ -f "${RESULTS_DIR}/metrics/triviaqa.json" ]]; then
-  PAPER_ASSET_MODE="${RESULTS_MODE}"
-  python scripts/make_paper_assets.py --results-dir "${RESULTS_DIR}" \
-    || echo "WARNING: paper asset build failed; results are still zipped"
+# ---------------------------------------------------------------------------
+# 6. Paper assets (only when notebook 07 is part of the requested range)
+# ---------------------------------------------------------------------------
+if ! includes_paper_notebook "${FROM_IDX}" "${TO_IDX}"; then
+  PAPER_ASSET_MODE="partial"
+  log "Skipping paper assets: notebook 07 is outside --from ${FROM_IDX} --to ${TO_IDX}"
+  echo "Partial run: paper assets were NOT built; results will still be zipped."
 else
-  PAPER_ASSET_MODE="demo"
-  echo "No metrics yet; building clearly-labelled demo assets instead"
-  python scripts/make_paper_assets.py --demo || echo "WARNING: demo asset build failed"
+  log "Building paper assets"
+  # Mode is read from the results' run_meta.json, never from the --smoke flag.
+  RESULTS_MODE="$(detect_results_mode "${RESULTS_DIR}")"
+  echo "Detected results mode: ${RESULTS_MODE}"
+  if [[ "${RESULTS_MODE}" == "smoke" ]]; then
+    ASSETS_DIR="${REPO_DIR}/paper_assets_smoke"
+    ASSETS_ZIP="${WORKSPACE}/paper_assets_smoke.zip"
+  else
+    ASSETS_DIR="${REPO_DIR}/paper_assets"
+    ASSETS_ZIP="${WORKSPACE}/paper_assets.zip"
+  fi
+
+  if [[ -f "${RESULTS_DIR}/metrics/triviaqa.json" ]]; then
+    PAPER_ASSET_MODE="${RESULTS_MODE}"
+    if python scripts/make_paper_assets.py --results-dir "${RESULTS_DIR}"; then
+      PAPER_ASSETS_BUILT=1
+    else
+      echo "WARNING: paper asset build failed; results are still zipped"
+    fi
+  else
+    PAPER_ASSET_MODE="demo"
+    echo "No metrics yet; building clearly-labelled demo assets instead"
+    if python scripts/make_paper_assets.py --demo; then
+      PAPER_ASSETS_BUILT=1
+    else
+      echo "WARNING: demo asset build failed"
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -291,13 +338,18 @@ fi
 log "Done"
 echo "Download from the Kaggle output panel:"
 echo "  ${RESULTS_ZIP}"
-echo "  ${ASSETS_ZIP}"
+if [[ "${PAPER_ASSETS_BUILT}" -eq 1 ]]; then
+  echo "  ${ASSETS_ZIP}"
+else
+  echo "  (paper assets were not built in this run)"
+fi
 trap - EXIT
 finalize
 echo "zips written."
 case "${PAPER_ASSET_MODE}" in
   smoke) echo "Mode: SMOKE RUN -- NOT FINAL RESULTS" ;;
   demo) echo "Mode: SYNTHETIC DEMO -- NOT RESULTS" ;;
+  partial) echo "Mode: PARTIAL RUN -- PAPER ASSETS NOT BUILT" ;;
   full|unknown) echo "Mode: REAL RESULTS" ;;
   *) echo "Mode: SYNTHETIC DEMO -- NOT RESULTS" ;;
 esac
