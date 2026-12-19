@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -154,3 +155,107 @@ def test_empty_yaml_uses_defaults(tmp_path):
     cfg = ExperimentConfig.from_yaml(path)
     assert cfg.seed == 42
     assert cfg.sampling.n_samples == 10
+
+
+# --------------------------------------------------------------------------- #
+# Numeric coercion (PyYAML safe_load parses `1e-4` as a string)
+# --------------------------------------------------------------------------- #
+
+
+def test_default_config_tol_is_a_float_from_yaml_safe_load():
+    """configs/default.yaml must use a dotted exponent and load tol as a float."""
+    raw = yaml.safe_load(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    assert isinstance(raw["probes"]["tol"], float), (
+        f"YAML parsed tol as {type(raw['probes']['tol']).__name__}: use 1.0e-4"
+    )
+    assert raw["probes"]["tol"] == pytest.approx(1e-4)
+
+    cfg = ExperimentConfig.from_dict(raw)
+    assert isinstance(cfg.probes.tol, float)
+    assert cfg.probes.tol == pytest.approx(1e-4)
+
+
+def test_no_config_yaml_has_exponent_strings():
+    """Every number in configs/*.yaml must parse as a number, not a string."""
+    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+        def walk(node, where):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    yield from walk(value, f"{where}.{key}")
+            elif isinstance(node, list):
+                for index, value in enumerate(node):
+                    yield from walk(value, f"{where}[{index}]")
+            elif isinstance(node, str):
+                yield where, node
+
+        for where, text in walk(raw, path.name):
+            try:
+                float(text)
+            except ValueError:
+                continue
+            raise AssertionError(
+                f"{where} is the string {text!r}; PyYAML 1.1 would not parse it as a number"
+            )
+
+
+def test_numeric_strings_are_coerced_to_dataclass_types():
+    cfg = ExperimentConfig.from_dict(
+        {
+            "seed": "7",
+            "probes": {
+                "tol": "1e-4",
+                "max_iter": "250",
+                "c_grid": ["0.5", 1],
+                "layers": ["3", 5],
+            },
+            "generation": {"max_new_tokens": "32", "temperature": "0.5"},
+            "sampling": {"n_samples": "4"},
+            "entailment": {"entailment_threshold": "0.7"},
+        }
+    )
+    assert cfg.seed == 7 and isinstance(cfg.seed, int)
+    assert isinstance(cfg.probes.tol, float) and cfg.probes.tol == pytest.approx(1e-4)
+    assert cfg.probes.max_iter == 250
+    assert cfg.probes.c_grid == [0.5, 1.0]
+    assert cfg.probes.layers == [3, 5]
+    assert cfg.generation.max_new_tokens == 32
+    assert cfg.generation.temperature == pytest.approx(0.5)
+    assert cfg.sampling.n_samples == 4
+    assert cfg.entailment.entailment_threshold == pytest.approx(0.7)
+
+
+def test_unconvertible_numeric_value_raises_a_clear_error():
+    with pytest.raises(ConfigError, match="probes.tol"):
+        ExperimentConfig.from_dict({"probes": {"tol": "not-a-number"}})
+    with pytest.raises(ConfigError, match="generation.max_new_tokens"):
+        ExperimentConfig.from_dict({"generation": {"max_new_tokens": "abc"}})
+    with pytest.raises(ConfigError, match="probes.c_grid"):
+        ExperimentConfig.from_dict({"probes": {"c_grid": ["0.1", "nope"]}})
+    with pytest.raises(ConfigError, match="probes.tol"):
+        ExperimentConfig.from_dict({"probes": {"tol": float("nan")}})
+    with pytest.raises(ConfigError, match="generation.batch_size"):
+        ExperimentConfig.from_dict({"generation": {"batch_size": 2.5}})
+    with pytest.raises(ConfigError, match="costs.track_wall_clock"):
+        ExperimentConfig.from_dict({"costs": {"track_wall_clock": "maybe"}})
+
+
+def test_logistic_regression_fits_with_the_default_probe_config():
+    """The real sklearn estimator accepts the config values (unmarked, CPU)."""
+    from sklearn.linear_model import LogisticRegression
+
+    cfg = load_config(DEFAULT_CONFIG)
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 5))
+    y = (X[:, 0] + rng.normal(0.0, 0.3, size=60) > 0).astype(int)
+    for c in cfg.probes.c_grid:
+        clf = LogisticRegression(
+            C=c,
+            solver="lbfgs",
+            max_iter=cfg.probes.max_iter,
+            tol=cfg.probes.tol,
+            random_state=cfg.seed,
+        )
+        clf.fit(X, y)
+        assert clf.coef_.shape == (1, 5)
