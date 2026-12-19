@@ -93,6 +93,13 @@ The Kaggle **Output** panel (right-hand sidebar) exposes everything written unde
   `figures/`, `diagrams/`, `tables/` and a `README_UPLOAD.txt`. Upload the folder
   (or the zip) and compile `main.tex`.
 
+## Disk and cache
+
+`scripts/verify_setup.py` checks the results disk and the Hugging Face cache disk
+separately. Override the thresholds (in GB, default 20) with
+`QPROBE_MIN_RESULTS_GB` and `QPROBE_MIN_HF_CACHE_GB`. On Kaggle `HF_HOME`
+defaults to `/tmp/hf_cache` unless it is already set.
+
 ## Runtime expectations
 
 The script prints measured throughput, so the projection is never guessed. As a
