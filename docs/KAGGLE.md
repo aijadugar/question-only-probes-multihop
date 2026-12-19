@@ -57,10 +57,14 @@ checkout and will `git pull` instead of cloning:
    resumes from the last saved record. `results/run_meta.json` records the mode,
    sample count and model; the pipeline refuses to resume a directory produced by a
    different run.
-7. Builds the paper assets (`scripts/make_paper_assets.py --results-dir <results>`)
-   and zips the results to `/kaggle/working/results.zip` (`results_smoke.zip` for a
-   smoke run) and the assets to `/kaggle/working/paper_assets.zip`. A `trap`
-   guarantees the zips are written even when a step fails.
+7. Reads `mode` from `<results>/run_meta.json`, builds the paper assets
+   (`scripts/make_paper_assets.py --results-dir <results>`) and zips the results to
+   `/kaggle/working/results.zip` (`results_smoke.zip` for a smoke run) and the assets
+   to `/kaggle/working/paper_assets.zip` (`paper_assets_smoke.zip` for smoke; the
+   smoke assets live in `paper_assets_smoke/`, are watermarked, set `\SmokeMode{1}`
+   and never touch `README.md`). The script's final line reports the mode; a smoke
+   run ends with `Mode: SMOKE RUN -- NOT FINAL RESULTS`, never `REAL RESULTS`.
+   A `trap` guarantees the zips are written even when a step fails.
 
 ## Options
 
@@ -84,9 +88,10 @@ The Kaggle **Output** panel (right-hand sidebar) exposes everything written unde
 
 * `results.zip` (`results_smoke.zip` for a smoke run) — splits, raw signals, metrics,
   figures, tables, manifests, logs
-* `paper_assets.zip` — one self-contained Overleaf bundle: `main.tex`,
-  `references.bib`, `formulas.tex`, `values.tex`, `figures/`, `diagrams/`, `tables/`
-  and a `README_UPLOAD.txt`. Upload the folder (or the zip) and compile `main.tex`.
+* `paper_assets.zip` (`paper_assets_smoke.zip` for a smoke run) — one self-contained
+  Overleaf bundle: `main.tex`, `references.bib`, `formulas.tex`, `values.tex`,
+  `figures/`, `diagrams/`, `tables/` and a `README_UPLOAD.txt`. Upload the folder
+  (or the zip) and compile `main.tex`.
 
 ## Runtime expectations
 
