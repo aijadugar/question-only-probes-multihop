@@ -1164,7 +1164,14 @@ MappingLike = Dict[int, float]
 
 
 def stage_probes(ctx: RunContext) -> Dict[str, Any]:
-    """Extract features for all splits, fit per-dataset and TriviaQA-transfer probes."""
+    """Extract features for all splits, fit per-dataset and TriviaQA-transfer probes.
+
+    A failure to fit the TriviaQA TBG or SLT probe is fatal in a full run: that
+    probe is the paper's transfer probe, so silently skipping it would produce a
+    misleading results tree. Smoke runs and non-TriviaQA in-domain reference
+    probes may legitimately lack both classes and are recorded as skipped
+    instead. Either way the error is written to ``probes/<dataset>.json``.
+    """
     summary: Dict[str, Any] = {"datasets": {}}
     for dataset in ctx.datasets:
         if ctx.dry_run:
@@ -1175,20 +1182,21 @@ def stage_probes(ctx: RunContext) -> Dict[str, Any]:
             if ctx.dataset_path(dataset, split).exists():
                 extract_features_for_split(ctx, dataset, split)
         results: Dict[str, Any] = {"dataset": dataset}
-        try:
-            tbg = _probe_train_val(ctx, dataset, "tbg")
-            results["tbg"] = probe_to_payload(tbg["probe"], tbg["curve"])
-        except ValueError as exc:
-            results["tbg_error"] = str(exc)
-            ctx.note(f"probes {dataset}: TBG probe skipped ({exc})")
-        try:
-            slt = _probe_train_val(ctx, dataset, "slt")
-            results["slt"] = probe_to_payload(slt["probe"], slt["curve"])
-        except ValueError as exc:
-            results["slt_error"] = str(exc)
-            ctx.note(f"probes {dataset}: SLT probe skipped ({exc})")
+        failures: List[str] = []
+        for kind in ("tbg", "slt"):
+            try:
+                fitted = _probe_train_val(ctx, dataset, kind)
+                results[kind] = probe_to_payload(fitted["probe"], fitted["curve"])
+            except ValueError as exc:
+                results[f"{kind}_error"] = str(exc)
+                ctx.note(f"probes {dataset}: {kind.upper()} probe skipped ({exc})")
+                if dataset == "triviaqa" and not ctx.smoke:
+                    failures.append(f"{kind.upper()} probe failed on triviaqa: {exc}")
+        # Persist the payload (including *_error) before failing hard.
         atomic_write_json(ctx.path("probes", f"{dataset}.json"), results)
         summary["datasets"][dataset] = results
+        if failures:
+            raise RuntimeError("; ".join(failures))
         ctx.note(
             f"probes {dataset}: TBG layer={results.get('tbg', {}).get('layer')} "
             f"val AUROC={results.get('tbg', {}).get('val_auroc')}"
